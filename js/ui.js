@@ -1,10 +1,10 @@
 import {
   BUDGET, HEIGHT, HQ, MAP, MAX_HP, MAX_UNITS, PLAYER_NAMES, TERRAIN, TURN_LIMIT, UNITS, WIDTH,
   armyCost, canAct, checkArmy, deploy, forecast, other, reachable, targets, unitAt, unitById,
-} from './engine.js';
-import { createSession } from './session.js';
-import { isOnlineConfigured, openTransport } from './net.js';
-import { TERRAIN_ART, UNIT_ART } from './art.js';
+} from './engine.js?v=2';
+import { createSession } from './session.js?v=2';
+import { isOnlineConfigured, openTransport } from './net.js?v=2';
+import { TERRAIN_ART, UNIT_ART } from './art.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = 'tactywar-session';
