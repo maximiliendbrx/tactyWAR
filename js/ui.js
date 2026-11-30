@@ -2,10 +2,10 @@ import {
   BUDGET, HEIGHT, HQ, MAP, MAX_FIELD, MAX_HP, MAX_UNITS, PLAYER_NAMES, TERRAIN, TURN_LIMIT, UNITS, WIDTH,
   armyCost, buyProblem, canAct, checkArmy, deploy, forecast, income, other, ownerOf, reachable,
   spawnCells, targets, unitAt, unitById,
-} from './engine.js?v=3';
-import { createSession } from './session.js?v=3';
-import { isOnlineConfigured, openTransport } from './net.js?v=3';
-import { TERRAIN_ART, UNIT_ART } from './art.js?v=3';
+} from './engine.js?v=4';
+import { createSession } from './session.js?v=4';
+import { isOnlineConfigured, openTransport } from './net.js?v=4';
+import { TERRAIN_ART, UNIT_ART } from './art.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = 'tactywar-rooms';

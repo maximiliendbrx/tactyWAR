@@ -204,7 +204,10 @@ aside { display: grid; gap: 12px; }
   /* La carte garde des cases touchables et défile horizontalement. */
   .board-wrap { margin: 0 -12px; }
   #board { gap: 1px; padding: 2px; min-width: calc(var(--cols, 18) * 32px); }
-  .scroll-hint { display: block; }
   .unit { inset: 2%; padding: 4%; border-width: 1px; }
   .objective .unit { inset: 9%; }
+}
+/* La carte (18 × 32 px) ne dépasse qu'en dessous de 584 px : l'aide n'apparaît qu'alors. */
+@media (max-width: 583px) {
+  .scroll-hint { display: block; }
 }
