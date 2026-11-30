@@ -29,4 +29,7 @@ export const TERRAIN_ART = {
   m: svg('<path d="M1 28L12 7l6 10 3-4 10 15zM12 7l-3.5 7 3-1.5 2 2 2-2z"/>'),
   w: svg('<path d="M2 10q3.5-4 7 0t7 0 7 0 7 0v3q-3.500 4-7 0t-7 0-7 0-7 0zm0 10q3.500-4 7 0t7 0 7 0 7 0v3q-3.500 4-7 0t-7 0-7 0-7 0z"/>'),
   H: svg('<path d="M7 3h2.500v2H27l-4 6 4 6H9.500v12H7z"/>'),
+  // Dépôt : caisses empilées. Base avancée : tente de commandement et son fanion.
+  D: svg('<path d="M3 17h12v12H3zm14 0h12v12H17zM10 4h12v12H10zm3 3v2.5h6V7zM6 20v2.5h6V20zm14 0v2.5h6V20z" fill-rule="evenodd"/>'),
+  B: svg('<path d="M15 3h2v2l8 1.5-8 2.5v3l13 17h-8l-6-9-6 9H2l13-17z"/>'),
 };

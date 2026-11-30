@@ -1,30 +1,37 @@
 import {
-  BUDGET, HEIGHT, HQ, MAP, MAX_HP, MAX_UNITS, PLAYER_NAMES, TERRAIN, TURN_LIMIT, UNITS, WIDTH,
-  armyCost, canAct, checkArmy, deploy, forecast, other, reachable, targets, unitAt, unitById,
-} from './engine.js?v=2';
-import { createSession } from './session.js?v=2';
-import { isOnlineConfigured, openTransport } from './net.js?v=2';
-import { TERRAIN_ART, UNIT_ART } from './art.js?v=2';
+  BUDGET, HEIGHT, HQ, MAP, MAX_FIELD, MAX_HP, MAX_UNITS, PLAYER_NAMES, TERRAIN, TURN_LIMIT, UNITS, WIDTH,
+  armyCost, buyProblem, canAct, checkArmy, deploy, forecast, income, other, ownerOf, reachable,
+  spawnCells, targets, unitAt, unitById,
+} from './engine.js?v=3';
+import { createSession } from './session.js?v=3';
+import { isOnlineConfigured, openTransport } from './net.js?v=3';
+import { TERRAIN_ART, UNIT_ART } from './art.js?v=3';
 
 const $ = (id) => document.getElementById(id);
-const STORAGE_KEY = 'tactywar-session';
+const STORAGE_KEY = 'tactywar-rooms';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 6;
+const SUGGESTED = ['inf', 'inf', 'inf', 'tank', 'tank'];
 
 let session = null;
 let view = null;
 let room = null;
 let selectedId = null;
 let targetId = null;
+let buyType = null; // renfort en attente d'une case d'arrivée
 let inspected = null; // case consultée {x, y}
 let resignArmed = false;
 let connecting = false;
 let picks = []; // armée en cours de recrutement (types d'unités)
 let picksGame = null;
-const SUGGESTED = ['inf', 'inf', 'tank', 'tank', 'recon'];
 
 const inDraft = () => view?.state?.phase === 'draft';
-const draftLocked = () => !inDraft() || view.state.ready[view.seat] || view.waitingDraft || !view.paired;
+const draftLocked = () =>
+  !inDraft() || Boolean(view.state.winner) || view.state.ready[view.seat] || view.waitingDraft || !view.paired;
+const isMyTurn = () => Boolean(view?.paired && view.state.phase === 'battle' &&
+  !view.state.winner && view.state.turn === view.seat);
+const rangeText = (spec) =>
+  (spec.minRange === spec.maxRange ? `${spec.maxRange}` : `${spec.minRange}–${spec.maxRange}`);
 
 /** Unités visibles : pendant le recrutement, seulement les siennes (ou l'aperçu). */
 function shownUnits() {
@@ -36,23 +43,21 @@ function shownUnits() {
 }
 
 // sessionStorage : propre à chaque onglet, conservé quand on recharge la page.
+// On garde une fiche par salle pour pouvoir y revenir après « Quitter ».
 const storage = {
   read() {
     try {
-      return JSON.parse(sessionStorage.getItem(STORAGE_KEY));
-    } catch {
-      return null;
-    }
+      const value = JSON.parse(sessionStorage.getItem(STORAGE_KEY));
+      if (value?.rooms) return value;
+    } catch { /* données illisibles : on repart de zéro */ }
+    return { active: null, rooms: {} };
   },
-  write(value) {
+  write(change) {
+    const value = this.read();
+    change(value);
     try {
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(value));
     } catch { /* la partie continue sans reprise possible */ }
-  },
-  clear() {
-    try {
-      sessionStorage.removeItem(STORAGE_KEY);
-    } catch { /* rien à effacer */ }
   },
 };
 
@@ -71,45 +76,58 @@ const inviteLink = () => {
   return url.toString();
 };
 
-async function enter(code, role, saved = null) {
+function lobbyMessage(text, isError = false) {
+  $('lobby-error').textContent = text;
+  $('lobby-error').className = isError ? 'error' : 'muted';
+}
+
+async function enter(code, requestedRole) {
   if (connecting) return;
   connecting = true;
-  $('lobby-error').textContent = 'Connexion…';
+  $('create').disabled = $('join').disabled = true;
+  lobbyMessage('Connexion au serveur…');
   try {
     const transport = await openTransport(code);
+    const saved = storage.read().rooms[code] ?? null;
     room = code;
-    const playerId = saved?.playerId ?? randomString(16);
     history.replaceState(null, '', `?salle=${code}`);
     $('lobby').hidden = true;
     $('game').hidden = false;
-    $('lobby-error').textContent = '';
+    lobbyMessage('');
     session = createSession({
-      transport, role, playerId, saved,
+      transport,
+      role: saved?.role ?? requestedRole,
+      playerId: saved?.playerId ?? randomString(16),
+      saved,
       onChange(next, data) {
         view = next;
-        storage.write({ room: code, ...data });
+        storage.write((value) => {
+          value.active = code;
+          value.rooms[code] = data;
+        });
         render();
       },
     });
     view = session.view();
     render();
   } catch (error) {
-    $('lobby-error').textContent = `${error.message} Réessayez dans un instant.`;
+    console.error(error);
+    lobbyMessage('Connexion impossible au serveur de jeu. Vérifiez votre réseau et réessayez.', true);
   } finally {
     connecting = false;
+    $('create').disabled = $('join').disabled = false;
   }
 }
 
 function leave() {
-  session?.close();
+  session?.close({ bye: true });
   session = view = room = null;
-  selectedId = targetId = inspected = null;
-  delete $('info').dataset.signature;
-  delete $('draft').dataset.signature;
+  selectedId = targetId = buyType = inspected = null;
+  for (const id of ['board', 'info', 'draft', 'shop', 'log']) delete $(id).dataset.signature;
   picks = [];
   picksGame = null;
   $('game-error').textContent = '';
-  storage.clear();
+  storage.write((value) => { value.active = null; });
   history.replaceState(null, '', location.pathname);
   $('game').hidden = true;
   $('lobby').hidden = false;
@@ -133,7 +151,19 @@ function onCell(x, y) {
     render();
     return;
   }
-  const myTurn = view.paired && !state.winner && state.turn === seat;
+
+  if (buyType) {
+    const type = buyType;
+    buyType = null;
+    if (spawnCells(state, seat, type).some((c) => c.x === x && c.y === y)) {
+      selectedId = targetId = null;
+      play({ type: 'buy', unit: type, x, y });
+      render();
+      return;
+    }
+  }
+
+  const myTurn = isMyTurn();
   const unit = unitAt(state, x, y);
   const selected = selectedId && unitById(state, selectedId);
 
@@ -160,6 +190,8 @@ function buildBoard(flipped) {
   const board = $('board');
   if (board.dataset.flipped === String(flipped)) return;
   board.dataset.flipped = String(flipped);
+  delete board.dataset.signature;
+  board.style.setProperty('--cols', WIDTH);
   board.replaceChildren();
   for (let row = 0; row < HEIGHT; row += 1) {
     for (let col = 0; col < WIDTH; col += 1) {
@@ -176,36 +208,59 @@ function buildBoard(flipped) {
   }
 }
 
+/** Vrai si le contenu d'une zone doit être reconstruit. */
+function changedSince(element, ...parts) {
+  const signature = JSON.stringify(parts);
+  if (element.dataset.signature === signature) return false;
+  element.dataset.signature = signature;
+  return true;
+}
+
 function renderBoard() {
   const { state, seat } = view;
   buildBoard(seat === 'red');
+  const board = $('board');
+  if (!changedSince(board, state?.game, state?.version, state?.phase, view.paired, view.waitingDraft,
+    selectedId, targetId, buyType, picks)) return;
+
   const units = shownUnits();
   const selected = state && selectedId ? unitById(state, selectedId) : null;
-  const myUnit = selected && selected.owner === seat && state.turn === seat && view.paired &&
-    !state.winner && state.phase === 'battle';
-  const moves = new Set(myUnit ? reachable(state, selected).map((c) => `${c.x},${c.y}`) : []);
-  const foes = new Set(myUnit ? targets(state, selected).map((u) => u.id) : []);
+  const myUnit = selected && selected.owner === seat && isMyTurn();
+  const moves = new Set(myUnit && !buyType ? reachable(state, selected).map((c) => `${c.x},${c.y}`) : []);
+  const foes = new Set(myUnit && !buyType ? targets(state, selected).map((u) => u.id) : []);
+  const spawns = new Set(buyType ? spawnCells(state, seat, buyType).map((c) => `${c.x},${c.y}`) : []);
 
-  for (const cell of $('board').children) {
+  for (const cell of board.children) {
     const x = Number(cell.dataset.x);
     const y = Number(cell.dataset.y);
     const tile = MAP[y][x];
+    const key = `${x},${y}`;
     const unit = units.find((u) => u.x === x && u.y === y);
     const hqOwner = tile === 'H' ? (x === HQ.blue.x && y === HQ.blue.y ? 'blue' : 'red') : null;
+    const isObjective = Boolean(TERRAIN[tile].income);
+    const holder = state && isObjective ? ownerOf(state, x, y) : null;
 
     cell.className = `cell t-${tile === '.' ? 'plain' : tile}`;
     if (hqOwner) cell.classList.add(`hq-${hqOwner}`);
-    if (moves.has(`${x},${y}`)) cell.classList.add('can-move');
+    if (isObjective) cell.classList.add('objective', holder ? `held-${holder}` : 'neutral');
+    if (moves.has(key)) cell.classList.add('can-move');
+    if (spawns.has(key)) cell.classList.add('can-spawn');
     if (unit && foes.has(unit.id)) cell.classList.add('can-hit');
     if (unit && unit.id === selectedId) cell.classList.add('selected');
     if (unit && unit.id === targetId) cell.classList.add('targeted');
 
     cell.innerHTML = `<span class="ground">${TERRAIN_ART[tile]}</span>`;
-    let label = `${TERRAIN[tile].name}${hqOwner ? ` des ${PLAYER_NAMES[hqOwner]}` : ''}, colonne ${x + 1}, ligne ${y + 1}`;
+    let name = TERRAIN[tile].name;
+    if (hqOwner) name += ` des ${PLAYER_NAMES[hqOwner]}`;
+    if (isObjective) name += holder ? ` tenu par les ${PLAYER_NAMES[holder]}` : ' neutre';
+    let label = `${name}, colonne ${x + 1}, ligne ${y + 1}`;
     if (unit) {
       const token = document.createElement('span');
       token.className = `unit ${unit.owner}`;
-      if (state.phase === 'battle' && unit.owner === state.turn && !canAct(state, unit)) token.classList.add('spent');
+      // Grisée : unité du camp actif qui ne peut plus rien faire (jamais en fin de partie).
+      if (state.phase === 'battle' && !state.winner && unit.owner === state.turn && !canAct(state, unit)) {
+        token.classList.add('spent');
+      }
       if (unit.ghost) token.classList.add('ghost');
       // Le camp ennemi regarde vers la gauche de l'écran.
       if (unit.owner !== seat) token.classList.add('mirrored');
@@ -216,10 +271,11 @@ function renderBoard() {
       cell.append(token);
       label = `${UNITS[unit.type].name}, camp des ${PLAYER_NAMES[unit.owner]}, ${unit.hp} points de vie. ${label}`;
     }
-    if (moves.has(`${x},${y}`)) label += '. Déplacement possible';
+    if (moves.has(key)) label += '. Déplacement possible';
+    if (spawns.has(key)) label += '. Renfort possible ici';
     if (unit && foes.has(unit.id)) label += '. Attaque possible';
     cell.setAttribute('aria-label', label);
-    cell.title = unit ? `${UNITS[unit.type].name} — ${unit.hp}/${MAX_HP}` : TERRAIN[tile].name;
+    cell.title = unit ? `${UNITS[unit.type].name} — ${unit.hp}/${MAX_HP} (${name})` : name;
   }
 }
 
@@ -231,9 +287,23 @@ function line(parent, tag, text, className) {
   return el;
 }
 
+function terrainText(state, { x, y }) {
+  const tile = TERRAIN[MAP[y][x]];
+  const parts = [`Terrain : ${tile.name}`, `protection ${tile.defense * 10} %`];
+  if (MAP[y][x] === 'c') parts.push('soigne 2 PV par tour');
+  if (tile.income) {
+    const holder = ownerOf(state, x, y);
+    parts.push(`+${tile.income} crédits par tour`);
+    if (tile.spawnRadius) parts.push('les renforts peuvent y arriver');
+    parts.push(holder ? `tenu par les ${PLAYER_NAMES[holder]}` : 'neutre : amenez-y une infanterie');
+  }
+  return parts.join(' · ');
+}
+
 function renderInfo() {
   const { state, seat } = view;
   const panel = $('info');
+  if (!changedSince(panel, state?.game, state?.version, state?.phase, selectedId, targetId, inspected)) return;
   panel.replaceChildren();
   if (!state) {
     line(panel, 'p', 'La carte s’affichera dès que l’hôte aura répondu.', 'muted');
@@ -245,16 +315,12 @@ function renderInfo() {
   if (selected) {
     const spec = UNITS[selected.type];
     line(panel, 'h3', `${spec.name} · ${PLAYER_NAMES[selected.owner]}`);
-    const range = spec.minRange === spec.maxRange ? spec.maxRange : `${spec.minRange}–${spec.maxRange}`;
-    line(panel, 'p', `PV ${selected.hp}/${MAX_HP} · Mouvement ${spec.move} · Portée ${range}`, 'stats');
+    line(panel, 'p', `PV ${selected.hp}/${MAX_HP} · Mouvement ${spec.move} · Portée ${rangeText(spec)}`, 'stats');
     line(panel, 'p', spec.note, 'muted');
   }
   const spot = selected ?? inspected;
-  if (spot) {
-    const tile = TERRAIN[MAP[spot.y][spot.x]];
-    const heal = MAP[spot.y][spot.x] === 'c' ? ' · soigne 2 PV par tour' : '';
-    line(panel, 'p', `Terrain : ${tile.name} · protection ${tile.defense * 10} %${heal}`, 'stats');
-  }
+  if (spot) line(panel, 'p', terrainText(state, spot), 'stats');
+
   if (selected && target) {
     const { dealt, taken } = forecast(selected, target);
     const box = line(panel, 'div', '', 'forecast');
@@ -263,7 +329,7 @@ function renderInfo() {
     const button = line(box, 'button', 'Attaquer', 'primary');
     button.type = 'button';
     button.addEventListener('click', () => onCell(target.x, target.y));
-  } else if (selected && selected.owner === seat && state.turn === seat && !state.winner) {
+  } else if (selected && selected.owner === seat && isMyTurn()) {
     const hasTarget = targets(state, selected).length > 0;
     const canMove = reachable(state, selected).length > 0;
     line(panel, 'p', hasTarget ? 'Touchez un ennemi encadré en rouge pour voir le résultat.'
@@ -273,14 +339,34 @@ function renderInfo() {
     line(panel, 'p', 'Vos troupes se placent automatiquement dans les deux colonnes près de votre QG : '
       + 'unités de contact devant, artillerie derrière. L’armée adverse reste cachée jusqu’à la bataille.', 'muted');
   } else if (!selected) {
-    line(panel, 'p', 'Touchez une unité pour voir ses capacités.', 'muted');
+    line(panel, 'p', 'Touchez une unité ou une case pour voir ses capacités.', 'muted');
   }
+}
+
+/** Ligne commune au recrutement et aux renforts : icône, nom, caractéristiques. */
+function unitRow(type, seat, unitLabel) {
+  const spec = UNITS[type];
+  const item = document.createElement('li');
+  const icon = line(item, 'span', '', `pick-icon ${seat}`);
+  icon.innerHTML = UNIT_ART[type];
+  const name = line(item, 'span', spec.name, 'pick-name');
+  line(name, 'small', `${spec.cost} ${unitLabel} · mouv. ${spec.move} · portée ${rangeText(spec)}`);
+  return item;
+}
+
+function actionButton(parent, text, label, disabled, onClick) {
+  const button = line(parent, 'button', text);
+  button.type = 'button';
+  button.setAttribute('aria-label', label);
+  button.disabled = disabled;
+  button.addEventListener('click', onClick);
+  return button;
 }
 
 function renderDraft() {
   const panel = $('draft');
-  panel.hidden = !inDraft() || !view.paired;
-  $('game').classList.toggle('drafting', !panel.hidden && !view.state.winner);
+  panel.hidden = !inDraft() || !view.paired || Boolean(view.state.winner);
+  $('game').classList.toggle('drafting', !panel.hidden);
   if (panel.hidden) return;
   const { state, seat } = view;
   if (picksGame !== state.game) {
@@ -289,42 +375,27 @@ function renderDraft() {
   }
   const locked = draftLocked();
   const spent = armyCost(picks);
-  const signature = JSON.stringify([picks, locked, state.ready, seat]);
-  if (panel.dataset.signature === signature) return;
-  panel.dataset.signature = signature;
+  if (!changedSince(panel, picks, locked, state.ready, seat)) return;
 
   const budget = $('draft-budget');
   budget.textContent = `${BUDGET - spent} points restants · ${picks.length} / ${MAX_UNITS} unités`;
-  budget.classList.toggle('over', spent > BUDGET);
 
   const list = $('draft-list');
   list.replaceChildren();
   for (const [type, spec] of Object.entries(UNITS)) {
     const count = picks.filter((t) => t === type).length;
-    const item = document.createElement('li');
-    const icon = line(item, 'span', '', `pick-icon ${seat}`);
-    icon.innerHTML = UNIT_ART[type];
-    const name = line(item, 'span', spec.name, 'pick-name');
-    const range = spec.minRange === spec.maxRange ? spec.maxRange : `${spec.minRange}–${spec.maxRange}`;
-    line(name, 'small', `${spec.cost} pts · mouv. ${spec.move} · portée ${range}`);
-    const minus = line(item, 'button', '−');
-    minus.type = 'button';
-    minus.setAttribute('aria-label', `Retirer ${spec.name}`);
-    minus.disabled = locked || count === 0;
-    minus.addEventListener('click', () => {
+    const item = unitRow(type, seat, 'pts');
+    actionButton(item, '−', `Retirer ${spec.name}`, locked || count === 0, () => {
       picks.splice(picks.lastIndexOf(type), 1);
       render();
     });
     const counter = line(item, 'span', String(count), 'pick-count');
     counter.setAttribute('aria-label', `${count} ${spec.name}`);
-    const plus = line(item, 'button', '+');
-    plus.type = 'button';
-    plus.setAttribute('aria-label', `Ajouter ${spec.name}`);
-    plus.disabled = locked || picks.length >= MAX_UNITS || spent + spec.cost > BUDGET;
-    plus.addEventListener('click', () => {
-      picks.push(type);
-      render();
-    });
+    actionButton(item, '+', `Ajouter ${spec.name}`,
+      locked || picks.length >= MAX_UNITS || spent + spec.cost > BUDGET, () => {
+        picks.push(type);
+        render();
+      });
     list.append(item);
   }
 
@@ -333,58 +404,101 @@ function renderDraft() {
   $('draft-confirm').hidden = locked;
   $('draft-confirm').disabled = Boolean(checkArmy(picks));
   const theirs = state.ready[other(seat)] ? 'Votre adversaire est prêt.' : 'Votre adversaire recrute…';
-  const noInfantry = picks.length && !picks.includes('inf') ? ' Sans infanterie, vous ne pourrez pas prendre le QG.' : '';
+  const noInfantry = picks.length && !picks.includes('inf')
+    ? ' Sans infanterie, vous ne pourrez prendre ni les objectifs ni le QG.' : '';
   $('draft-state').textContent = locked ? `Armée validée. ${theirs}` : `${theirs}${noInfantry}`;
 }
 
+function renderShop() {
+  const panel = $('shop');
+  const { state, seat } = view;
+  panel.hidden = !view.paired || state.phase !== 'battle' || Boolean(state.winner);
+  if (panel.hidden) return;
+  if (!changedSince(panel, state.game, state.version, seat, buyType)) return;
+
+  const credits = state.credits[seat];
+  const gain = income(state, seat);
+  const fielded = state.units.filter((u) => u.owner === seat).length;
+  $('shop-credits').textContent = `${credits} crédits · +${gain} par tour · ${fielded} / ${MAX_FIELD} unités`;
+
+  const list = $('shop-list');
+  list.replaceChildren();
+  for (const [type, spec] of Object.entries(UNITS)) {
+    const item = unitRow(type, seat, 'crédits');
+    const chosen = buyType === type;
+    const problem = buyProblem(state, seat, type);
+    const button = actionButton(item, chosen ? 'Annuler' : 'Acheter',
+      `${chosen ? 'Annuler l’achat' : 'Acheter'} : ${spec.name}`, Boolean(problem), () => {
+        buyType = chosen ? null : type;
+        selectedId = targetId = null;
+        render();
+      });
+    if (problem) button.title = problem;
+    list.append(item);
+  }
+
+  let hint;
+  if (state.turn !== seat) hint = 'Vous pourrez acheter pendant votre tour.';
+  else if (buyType) hint = 'Touchez une case en vert pour y faire arriver le renfort.';
+  else if (!gain && credits < UNITS.inf.cost) {
+    hint = 'Amenez une infanterie sur un dépôt ou une base avancée pour gagner des crédits.';
+  } else hint = 'Les renforts arrivent près de votre QG ou d’une base avancée tenue, et agissent au tour suivant.';
+  $('shop-hint').textContent = hint;
+}
+
 function renderStatus() {
-  const { state, seat, paired, online, refused, role } = view;
+  const { state, seat, paired, online, left, refused, role } = view;
   const status = $('status');
   let text;
   if (refused) text = 'Cette salle est déjà complète.';
   else if (!paired) text = role === 'host' ? 'En attente de votre adversaire…' : 'Recherche de la partie…';
   else if (state.winner === 'draw') text = 'Égalité';
-  else if (!state.winner && state.phase === 'draft') text = draftLocked() ? 'En attente de l’adversaire…' : 'Recrutez votre armée';
   else if (state.winner) text = state.winner === seat ? 'Victoire !' : 'Défaite';
+  else if (state.phase === 'draft') text = draftLocked() ? 'En attente de l’adversaire…' : 'Recrutez votre armée';
   else text = state.turn === seat ? 'À vous de jouer' : 'Tour de l’adversaire';
   if (status.textContent !== text) status.textContent = text; // évite les annonces répétées
-  const myTurn = paired && !state.winner && state.phase === 'battle' && state.turn === seat;
-  status.className = myTurn || (paired && !state.winner && !draftLocked()) ? 'mine' : '';
+  const mine = isMyTurn() || (paired && inDraft() && !draftLocked());
+  status.className = mine ? 'mine' : '';
 
-  $('side').textContent = `Vous commandez les ${PLAYER_NAMES[seat]}`;
-  $('side').className = `side ${seat}`;
+  const searching = !paired && !refused && role === 'guest';
+  $('side').textContent = searching
+    ? 'Vérifiez le code et que votre adversaire a gardé sa page ouverte.'
+    : `Vous commandez les ${PLAYER_NAMES[seat]}`;
+  $('side').className = searching ? 'muted' : `side ${seat}`;
   $('turn').textContent = !state ? '' : state.phase === 'draft' ? 'Recrutement'
     : `Tour ${Math.min(state.turnNumber, TURN_LIMIT)} / ${TURN_LIMIT}`;
-  $('presence').textContent = !paired ? '' : online ? '● Adversaire connecté' : '○ Adversaire injoignable';
+  $('credits').textContent = paired && state.phase === 'battle'
+    ? `Crédits : ${state.credits[seat]} · adversaire : ${state.credits[other(seat)]}` : '';
+  $('presence').textContent = !paired ? '' : online ? '● Adversaire connecté'
+    : left ? '○ Adversaire parti' : '○ Adversaire injoignable';
   $('presence').className = online ? 'online' : 'offline';
   $('invite').hidden = paired || refused || role !== 'host';
   $('room-code').textContent = room;
-  $('invite-link').value = inviteLink();
+  if ($('invite-link').value !== inviteLink()) $('invite-link').value = inviteLink();
 
-  $('end-turn').hidden = state?.phase === 'draft' && !state.winner;
-  $('end-turn').disabled = !myTurn;
+  $('end-turn').hidden = !paired || state.phase !== 'battle' || Boolean(state.winner);
+  $('end-turn').disabled = !isMyTurn();
   $('resign').hidden = !paired || Boolean(state?.winner);
   $('resign').textContent = resignArmed ? 'Confirmer l’abandon' : 'Abandonner';
-  $('rematch').hidden = !state?.winner;
+  $('rematch').hidden = !paired || !state.winner;
 
   const log = $('log');
-  log.replaceChildren();
-  for (const entry of [...(state?.log ?? [])].reverse()) line(log, 'li', entry);
+  if (changedSince(log, state?.game, state?.version)) {
+    log.replaceChildren();
+    for (const entry of [...(state?.log ?? [])].reverse()) line(log, 'li', entry);
+  }
 }
 
 function render() {
   if (!view) return;
   if (view.state && selectedId && !unitById(view.state, selectedId)) selectedId = targetId = null;
-  if (targetId && (!view.state || view.state.turn !== view.seat || !unitById(view.state, targetId))) targetId = null;
+  if (targetId && (!isMyTurn() || !unitById(view.state, targetId))) targetId = null;
+  if (buyType && (!isMyTurn() || buyProblem(view.state, view.seat, buyType))) buyType = null;
   renderBoard();
   renderStatus();
   renderDraft();
-  // Ne reconstruit le panneau que s'il change, pour ne pas voler les clics pendant les pings.
-  const signature = JSON.stringify([view.state?.game, view.state?.version, view.state?.phase, selectedId, targetId, inspected]);
-  if ($('info').dataset.signature !== signature) {
-    $('info').dataset.signature = signature;
-    renderInfo();
-  }
+  renderShop();
+  renderInfo();
 }
 
 $('create').addEventListener('click', () => enter(randomString(CODE_LENGTH), 'host'));
@@ -392,13 +506,13 @@ $('join-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const code = normalizeCode($('code').value);
   if (code.length !== CODE_LENGTH) {
-    $('lobby-error').textContent = `Un code de salle compte ${CODE_LENGTH} caractères.`;
+    lobbyMessage(`Un code de salle compte ${CODE_LENGTH} caractères.`, true);
     return;
   }
   enter(code, 'guest');
 });
 $('end-turn').addEventListener('click', () => {
-  selectedId = targetId = null;
+  selectedId = targetId = buyType = null;
   play({ type: 'end' });
   render();
 });
@@ -435,11 +549,21 @@ $('copy').addEventListener('click', async () => {
     $('copy').textContent = 'Copiez le lien sélectionné';
   }
 });
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && view) {
+    selectedId = targetId = buyType = null;
+    render();
+  }
+});
+// Au retour sur l'onglet ou sur le réseau, on se resynchronise sans attendre.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) session?.tick();
+});
+window.addEventListener('online', () => session?.tick());
 
 $('local-notice').hidden = isOnlineConfigured();
 
 // Reprise après rechargement, ou arrivée par un lien d'invitation.
-const saved = storage.read();
 const invited = normalizeCode(new URLSearchParams(location.search).get('salle') ?? '');
-if (saved?.room && (!invited || invited === saved.room)) enter(saved.room, saved.role, saved);
-else if (invited.length === CODE_LENGTH) enter(invited, 'guest');
+const resume = invited.length === CODE_LENGTH ? invited : storage.read().active;
+if (resume) enter(resume, 'guest');

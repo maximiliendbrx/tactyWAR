@@ -16,7 +16,7 @@
 body {
   margin: 0 auto;
   padding: 16px;
-  max-width: 1240px;
+  max-width: 1400px;
   background: var(--bg);
   color: var(--text);
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -82,17 +82,14 @@ aside { display: grid; gap: 12px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .actions .primary { flex: 1 1 100%; }
 .actions button:not(.primary) { flex: 1; }
-#draft { display: grid; gap: 10px; }
-#draft h2, #draft p { margin: 0; }
-.budget { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-.budget.over { color: #ff9d8f; }
-#draft-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-#draft-list li {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) auto auto auto;
-  align-items: center;
-  gap: 8px;
-}
+.troops { display: grid; gap: 10px; }
+.troops h2, .troops p { margin: 0; }
+.budget { font-size: 1.1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.unit-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.unit-list li { display: grid; align-items: center; gap: 8px; }
+#draft-list li { grid-template-columns: 34px minmax(0, 1fr) auto auto auto; }
+#shop-list li { grid-template-columns: 34px minmax(0, 1fr) auto; }
+#shop-list button { padding: 7px 10px; min-width: 84px; }
 .pick-icon { width: 34px; height: 34px; padding: 4px; border-radius: 8px; color: #fff; }
 .pick-icon.blue { background: var(--blue); }
 .pick-icon.red { background: var(--red); }
@@ -110,9 +107,19 @@ aside { display: grid; gap: 12px; }
 #log li { padding: 3px 0; border-bottom: 1px solid var(--line); }
 #log li:first-child { color: var(--text); }
 
+.field { min-width: 0; }
+.board-wrap { overflow-x: auto; }
+.scroll-hint { display: none; margin: 6px 0 0; font-size: 0.85rem; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 0.85rem; color: var(--muted); }
+.legend li { display: flex; align-items: center; gap: 6px; }
+.swatch { width: 14px; height: 14px; border-radius: 3px; background: #8a7a3c; }
+.swatch.neutral { box-shadow: inset 0 0 0 2px var(--accent); }
+.swatch.held-blue { box-shadow: inset 0 0 0 3px var(--blue); }
+.swatch.held-red { box-shadow: inset 0 0 0 3px var(--red); }
+
 #board {
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--cols, 18), minmax(0, 1fr));
   gap: 2px;
   padding: 4px;
   background: #0b0e09;
@@ -169,18 +176,35 @@ aside { display: grid; gap: 12px; }
   text-align: center;
 }
 
+/* Objectifs annexes : cadre doré tant qu'ils sont libres, puis couleur du camp. */
+.cell.objective { background: #8a7a3c; }
+.objective .ground { color: rgb(255 244 200 / 0.8); }
+.objective.neutral { box-shadow: inset 0 0 0 2px var(--accent); }
+.objective.held-blue { background: #245c99; box-shadow: inset 0 0 0 3px #8cc4ff; }
+.objective.held-red { background: #96382e; box-shadow: inset 0 0 0 3px #ffa89c; }
+.objective .unit { inset: 12%; }
+
 .cell::after { content: ""; position: absolute; inset: 0; border-radius: 3px; pointer-events: none; }
 .can-move::after { background: rgb(160 215 255 / 0.4); box-shadow: inset 0 0 0 2px #cfe9ff; }
+.can-spawn::after { background: rgb(130 235 110 / 0.42); box-shadow: inset 0 0 0 2px #b9ffa8; }
 .can-hit::after { box-shadow: inset 0 0 0 3px #ff3b25; background: rgb(255 60 30 / 0.2); }
 .selected::after { box-shadow: inset 0 0 0 3px #ffe08a; }
 .targeted::after { background: rgb(255 60 30 / 0.5); }
 
+@media (min-width: 641px) {
+  /* La carte entière tient dans la hauteur de l'écran. */
+  #board { max-width: max(640px, calc((100vh - 32px) * 1.5)); margin-inline: auto; }
+}
 @media (max-width: 860px) {
   .battle { grid-template-columns: minmax(0, 1fr); }
   .drafting aside { order: -1; } /* le recrutement d'abord, la carte ensuite */
 }
-@media (max-width: 520px) {
+@media (max-width: 640px) {
   body { padding: 10px 16px; }
-  #board { gap: 1px; padding: 2px; margin: 0 -12px; }
+  /* La carte garde des cases touchables et défile horizontalement. */
+  .board-wrap { margin: 0 -12px; }
+  #board { gap: 1px; padding: 2px; min-width: calc(var(--cols, 18) * 32px); }
+  .scroll-hint { display: block; }
   .unit { inset: 2%; padding: 4%; border-width: 1px; }
+  .objective .unit { inset: 9%; }
 }

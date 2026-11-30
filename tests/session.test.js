@@ -118,6 +118,123 @@ test('l’invité reprend sa place après un rechargement', (t) => {
   assert.ok(back.view().online);
 });
 
+test('quitter prévient l’adversaire, et l’on peut revenir à sa place', (t) => {
+  const { net, join } = setup(t);
+  const host = join('host', 'H');
+  const guest = join('guest', 'G');
+  draftBoth(net, host, guest);
+  const saved = { opponentId: 'H', state: guest.view().state };
+  guest.close({ bye: true });
+  net.flush();
+  assert.ok(host.view().left);
+  assert.ok(!host.view().online);
+  host.play({ type: 'end' });
+  net.flush();
+  const back = join('guest', 'G', saved);
+  assert.ok(!host.view().left && host.view().online);
+  assert.deepEqual(back.view().state, host.view().state);
+});
+
+test('l’hôte reprend la partie après être parti', (t) => {
+  const { net, join } = setup(t);
+  const host = join('host', 'H');
+  const guest = join('guest', 'G');
+  draftBoth(net, host, guest);
+  const saved = { opponentId: 'G', state: host.view().state };
+  host.close({ bye: true });
+  net.flush();
+  assert.ok(guest.view().left);
+  const back = join('host', 'H', saved);
+  assert.ok(back.view().paired && back.view().online);
+  back.play({ type: 'end' });
+  net.flush();
+  assert.deepEqual(back.view().state, guest.view().state);
+});
+
+test('une sauvegarde d’une ancienne version ne bloque pas l’invité', (t) => {
+  const { join } = setup(t);
+  const host = join('host', 'H');
+  const guest = join('guest', 'G', { opponentId: 'H', state: { game: 1, version: 4 } });
+  guest.tick();
+  assert.ok(guest.view().paired);
+  assert.deepEqual(guest.view().state, host.view().state);
+});
+
+test('répondre à un ping suffit à rester connecté (onglet en arrière-plan)', (t) => {
+  const net = room();
+  let clock = 1000;
+  const make = (role, playerId) => createSession({
+    transport: net.transport(), role, playerId, onChange() {}, now: () => clock,
+  });
+  const host = make('host', 'H');
+  const guest = make('guest', 'G');
+  t.after(() => { host.close(); guest.close(); });
+  guest.tick();
+  net.flush();
+  clock += 60000; // l'onglet invité ne fait plus tourner ses minuteries
+  assert.ok(!host.view().online);
+  host.tick();
+  net.flush();
+  assert.ok(host.view().online);
+});
+
+test('captures et renforts sont identiques chez les deux joueurs', (t) => {
+  const { net, join } = setup(t);
+  const host = join('host', 'H');
+  const guest = join('guest', 'G');
+  guest.play({ type: 'draft', units: ['inf'] });
+  host.play({ type: 'draft', units: ['inf'] });
+  net.flush();
+  const walk = (session, x, y) => {
+    const { seat, state } = session.view();
+    session.play({ type: 'move', id: state.units.find((u) => u.owner === seat).id, x, y });
+    net.flush();
+  };
+  const pass = (session) => { session.play({ type: 'end' }); net.flush(); };
+  walk(host, 2, 3); pass(host); pass(guest);
+  walk(host, 4, 2); // dépôt des Bleus
+  assert.equal(guest.view().state.owners['4,2'], 'blue');
+  pass(host); pass(guest);
+  assert.equal(guest.view().state.credits.blue, 5);
+  pass(host); pass(guest);
+  host.play({ type: 'buy', unit: 'inf', x: 1, y: 5 });
+  net.flush();
+  assert.equal(guest.view().state.credits.blue, 0);
+  assert.equal(guest.view().state.units.filter((u) => u.owner === 'blue').length, 2);
+  assert.deepEqual(host.view().state, guest.view().state);
+  assert.throws(() => guest.play({ type: 'buy', unit: 'inf', x: 16, y: 6 }), /tour/);
+});
+
+for (const [name, resignLost] of [['l’abandon', true], ['l’action', false]]) {
+  test(`abandon et action simultanés, ${name} perdu(e) : la partie finit des deux côtés`, (t) => {
+    const { net, join } = setup(t);
+    const host = join('host', 'H');
+    const guest = join('guest', 'G');
+    draftBoth(net, host, guest);
+    const resign = () => guest.play({ type: 'resign' });
+    const act = () => {
+      const tank = host.view().state.units.find((u) => u.owner === 'blue' && u.type === 'inf');
+      host.play({ type: 'move', id: tank.id, x: tank.x + 1, y: tank.y });
+      host.play({ type: 'end' });
+    };
+    if (resignLost) { net.losing(resign); act(); } else { net.losing(act); resign(); }
+    for (let i = 0; i < 4; i += 1) { net.flush(); host.tick(); guest.tick(); }
+    net.flush();
+    assert.equal(host.view().state.winner, 'blue');
+    assert.deepEqual(host.view().state, guest.view().state);
+  });
+}
+
+test('deux abandons simultanés : l’hôte fait foi', (t) => {
+  const { net, join } = setup(t);
+  const host = join('host', 'H');
+  const guest = join('guest', 'G');
+  draftBoth(net, host, guest);
+  net.losing(() => { host.play({ type: 'resign' }); guest.play({ type: 'resign' }); });
+  for (let i = 0; i < 4; i += 1) { host.tick(); guest.tick(); net.flush(); }
+  assert.deepEqual(host.view().state, guest.view().state);
+});
+
 test('abandon puis revanche demandée par l’invité', (t) => {
   const { net, join } = setup(t);
   const host = join('host', 'H');

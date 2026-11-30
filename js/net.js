@@ -1,8 +1,9 @@
 // Transport des messages entre les deux joueurs.
 
-import { CONFIG } from './config.js?v=2';
+import { CONFIG } from './config.js?v=3';
 
 const SUPABASE_LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
+const CONNECT_TIMEOUT_MS = 20000;
 
 export const isOnlineConfigured = () => Boolean(CONFIG.supabaseUrl && CONFIG.supabaseKey);
 
@@ -28,15 +29,16 @@ async function supabaseTransport(room) {
   let handler = () => {};
   channel.on('broadcast', { event: 'game' }, ({ payload }) => handler(payload));
 
+  // La bibliothèque retente seule après une erreur : on n'abandonne qu'au bout du délai.
   await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('Le serveur de jeu ne répond pas.')), 12000);
+    const timeout = setTimeout(() => {
+      client.removeChannel(channel);
+      reject(new Error('Le serveur de jeu ne répond pas.'));
+    }, CONNECT_TIMEOUT_MS);
     channel.subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         clearTimeout(timeout);
         resolve();
-      } else if (status === 'CHANNEL_ERROR') {
-        clearTimeout(timeout);
-        reject(new Error('Connexion au serveur de jeu impossible.'));
       }
     });
   });
