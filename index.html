@@ -45,6 +45,8 @@
     <section class="card rules">
       <h2>Règles</h2>
       <ul>
+        <li><strong>Recrutement :</strong> chaque camp compose son armée en secret avec 100 points
+          (8 unités au maximum). Elle se déploie près de votre QG.</li>
         <li><strong>Victoire :</strong> détruisez l’armée adverse, ou gardez une infanterie sur son QG pendant tout son tour.</li>
         <li><strong>À votre tour,</strong> chaque unité peut se déplacer puis attaquer. Terminez ensuite le tour.</li>
         <li><strong>Aucun hasard :</strong> les dégâts dépendent du type d’unité, de ses points de vie et du terrain.</li>
@@ -53,10 +55,10 @@
         <li><strong>Limite :</strong> après 20 tours chacun, le camp qui conserve le plus de points de vie l’emporte.</li>
       </ul>
       <dl>
-        <dt>Infanterie</dt><dd>Lente ; seule à prendre le QG et à franchir les montagnes.</dd>
-        <dt>Éclaireur</dt><dd>Très rapide ; chasse l’infanterie et l’artillerie.</dd>
-        <dt>Char</dt><dd>Puissant et mobile.</dd>
-        <dt>Artillerie</dt><dd>Tire à 2 ou 3 cases, mais pas après s’être déplacée.</dd>
+        <dt>Infanterie · 10</dt><dd>Lente ; seule à prendre le QG et à franchir les montagnes.</dd>
+        <dt>Éclaireur · 15</dt><dd>Très rapide ; chasse l’infanterie et l’artillerie.</dd>
+        <dt>Char · 25</dt><dd>Puissant et mobile.</dd>
+        <dt>Artillerie · 20</dt><dd>Tire à 2 ou 3 cases, mais pas après s’être déplacée.</dd>
       </dl>
     </section>
   </main>
@@ -92,6 +94,17 @@
           <button id="leave" type="button">Quitter</button>
         </div>
         <p id="game-error" class="error" role="alert"></p>
+        <section id="draft" class="card" aria-labelledby="draft-title" hidden>
+          <h2 id="draft-title">Recrutement</h2>
+          <p id="draft-budget" class="budget" aria-live="polite"></p>
+          <ul id="draft-list"></ul>
+          <div class="row">
+            <button id="draft-suggest" type="button">Suggestion</button>
+            <button id="draft-clear" type="button">Vider</button>
+          </div>
+          <button id="draft-confirm" type="button" class="primary">Valider mon armée</button>
+          <p id="draft-state" class="muted"></p>
+        </section>
         <div id="info" class="card"></div>
         <div class="card">
           <h2>Journal</h2>

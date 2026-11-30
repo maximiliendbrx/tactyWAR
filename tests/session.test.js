@@ -42,17 +42,45 @@ function setup(t) {
   return { net, join };
 }
 
-test('les deux joueurs se trouvent et partagent la partie', (t) => {
+const ARMY = ['inf', 'tank', 'recon'];
+
+/** Les deux joueurs valident leur armée en même temps. */
+function draftBoth(net, host, guest) {
+  guest.play({ type: 'draft', units: ARMY });
+  host.play({ type: 'draft', units: ['inf', 'arty'] });
+  net.flush();
+}
+
+test('les deux joueurs se trouvent, recrutent en même temps et partagent la partie', (t) => {
   const { net, join } = setup(t);
   const host = join('host', 'H');
   const guest = join('guest', 'G');
   assert.ok(host.view().paired && guest.view().paired);
+  draftBoth(net, host, guest);
+  assert.equal(host.view().state.phase, 'battle');
+  assert.deepEqual(host.view().state, guest.view().state);
+  assert.ok(!guest.view().waitingDraft);
   host.play({ type: 'end' });
   net.flush();
   assert.equal(guest.view().state.turn, 'red');
-  guest.play({ type: 'move', id: 'r0', x: 9, y: 5 });
+  const tank = guest.view().state.units.find((u) => u.owner === 'red' && u.type === 'tank');
+  guest.play({ type: 'move', id: tank.id, x: tank.x - 1, y: tank.y });
   net.flush();
   assert.deepEqual(host.view().state, guest.view().state);
+});
+
+test('l’armée de l’invité est renvoyée si le message se perd', (t) => {
+  const { net, join } = setup(t);
+  const host = join('host', 'H');
+  const guest = join('guest', 'G');
+  net.losing(() => guest.play({ type: 'draft', units: ARMY }));
+  assert.ok(guest.view().waitingDraft);
+  assert.equal(host.view().state.ready.red, false);
+  guest.tick();
+  net.flush();
+  assert.equal(host.view().state.ready.red, true);
+  assert.ok(!guest.view().waitingDraft);
+  assert.throws(() => guest.play({ type: 'draft', units: ['tank', 'tank', 'tank', 'tank', 'tank'] }));
 });
 
 test('un troisième joueur est refusé', (t) => {
@@ -68,6 +96,7 @@ test('un message perdu est rattrapé au ping suivant', (t) => {
   const { net, join } = setup(t);
   const host = join('host', 'H');
   const guest = join('guest', 'G');
+  draftBoth(net, host, guest);
   net.losing(() => host.play({ type: 'end' }));
   assert.equal(guest.view().state.turn, 'blue');
   guest.tick();
@@ -79,12 +108,13 @@ test('l’invité reprend sa place après un rechargement', (t) => {
   const { net, join } = setup(t);
   const host = join('host', 'H');
   const guest = join('guest', 'G');
+  draftBoth(net, host, guest);
   const saved = { opponentId: 'H', state: guest.view().state };
   guest.close();
   host.play({ type: 'end' });
   net.flush();
   const back = join('guest', 'G', saved);
-  assert.equal(back.view().state.version, 1);
+  assert.equal(back.view().state.version, 3);
   assert.ok(back.view().online);
 });
 
@@ -99,5 +129,6 @@ test('abandon puis revanche demandée par l’invité', (t) => {
   net.flush();
   assert.equal(guest.view().state.game, 2);
   assert.equal(guest.view().state.winner, null);
+  assert.equal(guest.view().state.phase, 'draft', 'chaque revanche commence par un recrutement');
   assert.equal(guest.view().state.turn, 'red');
 });

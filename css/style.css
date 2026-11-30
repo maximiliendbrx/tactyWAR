@@ -82,6 +82,28 @@ aside { display: grid; gap: 12px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .actions .primary { flex: 1 1 100%; }
 .actions button:not(.primary) { flex: 1; }
+#draft { display: grid; gap: 10px; }
+#draft h2, #draft p { margin: 0; }
+.budget { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.budget.over { color: #ff9d8f; }
+#draft-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+#draft-list li {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 8px;
+}
+.pick-icon { width: 34px; height: 34px; padding: 4px; border-radius: 8px; color: #fff; }
+.pick-icon.blue { background: var(--blue); }
+.pick-icon.red { background: var(--red); }
+.pick-icon svg { display: block; width: 100%; height: 100%; fill: currentColor; }
+.pick-name { line-height: 1.25; }
+.pick-name small { display: block; color: var(--muted); }
+.pick-count { min-width: 1.6em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+#draft-list button { width: 36px; height: 36px; padding: 0; font-size: 1.2rem; }
+#draft .row { margin: 0; }
+#draft .row button { flex: 1; }
+.unit.ghost { opacity: 0.75; border-style: dashed; }
 .forecast { border-top: 1px solid var(--line); padding-top: 8px; }
 .forecast button { width: 100%; }
 #log { margin: 0; padding: 0; list-style: none; max-height: 190px; overflow-y: auto; font-size: 0.85rem; color: var(--muted); }
@@ -155,6 +177,7 @@ aside { display: grid; gap: 12px; }
 
 @media (max-width: 860px) {
   .battle { grid-template-columns: minmax(0, 1fr); }
+  .drafting aside { order: -1; } /* le recrutement d'abord, la carte ensuite */
 }
 @media (max-width: 520px) {
   body { padding: 10px 16px; }

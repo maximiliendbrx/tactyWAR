@@ -1,13 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HEIGHT, HQ, MAP, TURN_LIMIT, WIDTH,
-  applyAction, createGame, forecast, isValidState, reachable, targets, unitById,
+  BUDGET, HEIGHT, HQ, MAP, MAX_UNITS, TURN_LIMIT, UNITS, WIDTH,
+  applyAction, armyCost, createGame, deploy, forecast, isValidState, reachable, targets, unitById,
 } from '../js/engine.js';
 
 const unit = (id, type, owner, x, y, hp = 10) =>
   ({ id, type, owner, x, y, hp, moved: false, attacked: false });
-const scenario = (units, extra = {}) => ({ ...createGame(), units, ...extra });
+const scenario = (units, extra = {}) =>
+  ({ ...createGame(), phase: 'battle', ready: { blue: true, red: true }, units, ...extra });
+const ARMY = ['inf', 'inf', 'tank', 'tank', 'recon'];
+const started = (blue = ARMY, red = ARMY) => {
+  const one = applyAction(createGame(), { type: 'draft', units: blue }, 'blue');
+  return applyAction(one, { type: 'draft', units: red }, 'red');
+};
 const has = (cells, x, y) => cells.some((c) => c.x === x && c.y === y);
 
 test('la carte est rectangulaire, symétrique et les QG sont en place', () => {
@@ -19,19 +25,46 @@ test('la carte est rectangulaire, symétrique et les QG sont en place', () => {
   for (const { x, y } of Object.values(HQ)) assert.equal(MAP[y][x], 'H');
 });
 
-test('la position de départ est équitable et sur des cases praticables', () => {
+test('le recrutement respecte le budget et la taille d’armée', () => {
   const game = createGame();
+  assert.equal(game.phase, 'draft');
   assert.ok(isValidState(game));
-  assert.equal(game.units.length, 12);
-  assert.equal(new Set(game.units.map((u) => `${u.x},${u.y}`)).size, 12);
-  for (const u of game.units) assert.ok(!'wm'.includes(MAP[u.y][u.x]), `${u.id} mal placé`);
-  // Aucune attaque possible au premier tour.
-  for (const u of game.units.filter((u) => u.owner === 'blue')) {
-    for (const cell of [{ x: u.x, y: u.y }, ...reachable(game, u)]) {
-      const moved = { ...u, ...cell, moved: cell.x !== u.x || cell.y !== u.y };
-      assert.equal(targets(game, moved).length, 0);
+  assert.ok(armyCost(ARMY) <= BUDGET);
+  const draft = (units) => () => applyAction(game, { type: 'draft', units }, 'blue');
+  assert.throws(draft([]), /au moins/);
+  assert.throws(draft(['tank', 'tank', 'tank', 'tank', 'tank']), /Budget/);
+  assert.throws(draft(Array(MAX_UNITS + 1).fill('inf')), /maximum/);
+  assert.throws(draft(['<script>']), /invalide/);
+  assert.throws(() => applyAction(game, { type: 'end' }, 'blue'), /recrutement/);
+
+  const one = applyAction(game, { type: 'draft', units: ARMY }, 'blue');
+  assert.equal(one.phase, 'draft');
+  assert.throws(() => applyAction(one, { type: 'draft', units: ARMY }, 'blue'), /déjà/);
+  const two = applyAction(one, { type: 'draft', units: ['arty', 'arty', 'inf'] }, 'red');
+  assert.equal(two.phase, 'battle');
+  assert.equal(two.units.filter((u) => u.owner === 'red').length, 3);
+  assert.ok(isValidState(two));
+});
+
+test('tout déploiement possible est sur des cases libres et sans attaque au premier tour', () => {
+  // Armées extrêmes : 8 fantassins, 6 éclaireurs (les plus rapides), 5 artilleries.
+  for (const army of [Array(MAX_UNITS).fill('inf'), ['recon', 'recon', 'recon', 'recon', 'recon', 'recon'],
+    ['arty', 'arty', 'arty', 'arty', 'arty'], ['tank', 'tank', 'tank', 'recon', 'inf']]) {
+    assert.ok(armyCost(army) <= BUDGET, army.join());
+    const game = started(army, army);
+    assert.equal(new Set(game.units.map((u) => `${u.x},${u.y}`)).size, game.units.length);
+    for (const u of game.units) assert.ok(!'wmH'.includes(MAP[u.y][u.x]), `${u.id} mal placé`);
+    for (const u of game.units.filter((v) => v.owner === game.turn)) {
+      for (const cell of [{ x: u.x, y: u.y }, ...reachable(game, u)]) {
+        const moved = { ...u, ...cell, moved: cell.x !== u.x || cell.y !== u.y };
+        assert.equal(targets(game, moved).length, 0, `${u.type} attaque dès le tour 1`);
+      }
     }
   }
+  // L'artillerie est placée derrière.
+  const arty = deploy('blue', ['inf', 'arty']).find((u) => u.type === 'arty');
+  assert.equal(arty.x, 0);
+  assert.ok(Object.values(UNITS).every((u) => u.cost > 0));
 });
 
 test('les véhicules ne franchissent ni eau ni montagne', () => {
@@ -72,12 +105,12 @@ test('l’artillerie tire à distance, sans riposte et pas après un déplacemen
 });
 
 test('seul le joueur actif agit, et le tour passe', () => {
-  const game = createGame();
+  const game = started();
   assert.throws(() => applyAction(game, { type: 'end' }, 'red'));
   assert.throws(() => applyAction(game, { type: 'move', id: 'r0', x: 9, y: 5 }, 'blue'));
   const next = applyAction(game, { type: 'end' }, 'blue');
   assert.equal(next.turn, 'red');
-  assert.equal(next.version, 1);
+  assert.equal(next.version, 3);
 });
 
 test('détruire la dernière unité adverse donne la victoire', () => {
@@ -115,8 +148,9 @@ test('les villes soignent et l’abandon est possible hors de son tour', () => {
 });
 
 test('un état réseau malformé est rejeté', () => {
-  const game = createGame();
+  const game = started();
   assert.ok(!isValidState(null));
+  assert.ok(!isValidState({ ...game, phase: 'autre' }));
   assert.ok(!isValidState({ ...game, units: [{ ...game.units[0], type: '<img>' }] }));
   assert.ok(!isValidState({ ...game, units: [{ ...game.units[0], x: 99 }] }));
 });

@@ -1,6 +1,6 @@
 import {
-  HEIGHT, HQ, MAP, MAX_HP, PLAYER_NAMES, TERRAIN, TURN_LIMIT, UNITS, WIDTH,
-  canAct, forecast, reachable, targets, unitAt, unitById,
+  BUDGET, HEIGHT, HQ, MAP, MAX_HP, MAX_UNITS, PLAYER_NAMES, TERRAIN, TURN_LIMIT, UNITS, WIDTH,
+  armyCost, canAct, checkArmy, deploy, forecast, other, reachable, targets, unitAt, unitById,
 } from './engine.js';
 import { createSession } from './session.js';
 import { isOnlineConfigured, openTransport } from './net.js';
@@ -19,6 +19,21 @@ let targetId = null;
 let inspected = null; // case consultée {x, y}
 let resignArmed = false;
 let connecting = false;
+let picks = []; // armée en cours de recrutement (types d'unités)
+let picksGame = null;
+const SUGGESTED = ['inf', 'inf', 'tank', 'tank', 'recon'];
+
+const inDraft = () => view?.state?.phase === 'draft';
+const draftLocked = () => !inDraft() || view.state.ready[view.seat] || view.waitingDraft || !view.paired;
+
+/** Unités visibles : pendant le recrutement, seulement les siennes (ou l'aperçu). */
+function shownUnits() {
+  const { state, seat } = view;
+  if (!state) return [];
+  if (state.phase === 'battle') return state.units;
+  if (state.ready[seat]) return state.units.filter((u) => u.owner === seat);
+  return checkArmy(picks) ? [] : deploy(seat, picks).map((u) => ({ ...u, ghost: true }));
+}
 
 // sessionStorage : propre à chaque onglet, conservé quand on recharge la page.
 const storage = {
@@ -90,6 +105,9 @@ function leave() {
   session = view = room = null;
   selectedId = targetId = inspected = null;
   delete $('info').dataset.signature;
+  delete $('draft').dataset.signature;
+  picks = [];
+  picksGame = null;
   $('game-error').textContent = '';
   storage.clear();
   history.replaceState(null, '', location.pathname);
@@ -110,6 +128,11 @@ function onCell(x, y) {
   const { state, seat } = view;
   if (!state) return;
   inspected = { x, y };
+  if (state.phase !== 'battle') {
+    selectedId = targetId = null;
+    render();
+    return;
+  }
   const myTurn = view.paired && !state.winner && state.turn === seat;
   const unit = unitAt(state, x, y);
   const selected = selectedId && unitById(state, selectedId);
@@ -156,8 +179,10 @@ function buildBoard(flipped) {
 function renderBoard() {
   const { state, seat } = view;
   buildBoard(seat === 'red');
+  const units = shownUnits();
   const selected = state && selectedId ? unitById(state, selectedId) : null;
-  const myUnit = selected && selected.owner === seat && state.turn === seat && view.paired && !state.winner;
+  const myUnit = selected && selected.owner === seat && state.turn === seat && view.paired &&
+    !state.winner && state.phase === 'battle';
   const moves = new Set(myUnit ? reachable(state, selected).map((c) => `${c.x},${c.y}`) : []);
   const foes = new Set(myUnit ? targets(state, selected).map((u) => u.id) : []);
 
@@ -165,7 +190,7 @@ function renderBoard() {
     const x = Number(cell.dataset.x);
     const y = Number(cell.dataset.y);
     const tile = MAP[y][x];
-    const unit = state ? unitAt(state, x, y) : null;
+    const unit = units.find((u) => u.x === x && u.y === y);
     const hqOwner = tile === 'H' ? (x === HQ.blue.x && y === HQ.blue.y ? 'blue' : 'red') : null;
 
     cell.className = `cell t-${tile === '.' ? 'plain' : tile}`;
@@ -180,7 +205,8 @@ function renderBoard() {
     if (unit) {
       const token = document.createElement('span');
       token.className = `unit ${unit.owner}`;
-      if (unit.owner === state.turn && !canAct(state, unit)) token.classList.add('spent');
+      if (state.phase === 'battle' && unit.owner === state.turn && !canAct(state, unit)) token.classList.add('spent');
+      if (unit.ghost) token.classList.add('ghost');
       // Le camp ennemi regarde vers la gauche de l'écran.
       if (unit.owner !== seat) token.classList.add('mirrored');
       token.innerHTML = UNIT_ART[unit.type];
@@ -243,9 +269,72 @@ function renderInfo() {
     line(panel, 'p', hasTarget ? 'Touchez un ennemi encadré en rouge pour voir le résultat.'
       : canMove ? 'Touchez une case surlignée pour vous déplacer.'
         : 'Cette unité a terminé son tour.', 'muted');
+  } else if (!selected && state.phase === 'draft') {
+    line(panel, 'p', 'Vos troupes se placent automatiquement dans les deux colonnes près de votre QG : '
+      + 'unités de contact devant, artillerie derrière. L’armée adverse reste cachée jusqu’à la bataille.', 'muted');
   } else if (!selected) {
     line(panel, 'p', 'Touchez une unité pour voir ses capacités.', 'muted');
   }
+}
+
+function renderDraft() {
+  const panel = $('draft');
+  panel.hidden = !inDraft() || !view.paired;
+  $('game').classList.toggle('drafting', !panel.hidden && !view.state.winner);
+  if (panel.hidden) return;
+  const { state, seat } = view;
+  if (picksGame !== state.game) {
+    picksGame = state.game;
+    picks = [];
+  }
+  const locked = draftLocked();
+  const spent = armyCost(picks);
+  const signature = JSON.stringify([picks, locked, state.ready, seat]);
+  if (panel.dataset.signature === signature) return;
+  panel.dataset.signature = signature;
+
+  const budget = $('draft-budget');
+  budget.textContent = `${BUDGET - spent} points restants · ${picks.length} / ${MAX_UNITS} unités`;
+  budget.classList.toggle('over', spent > BUDGET);
+
+  const list = $('draft-list');
+  list.replaceChildren();
+  for (const [type, spec] of Object.entries(UNITS)) {
+    const count = picks.filter((t) => t === type).length;
+    const item = document.createElement('li');
+    const icon = line(item, 'span', '', `pick-icon ${seat}`);
+    icon.innerHTML = UNIT_ART[type];
+    const name = line(item, 'span', spec.name, 'pick-name');
+    const range = spec.minRange === spec.maxRange ? spec.maxRange : `${spec.minRange}–${spec.maxRange}`;
+    line(name, 'small', `${spec.cost} pts · mouv. ${spec.move} · portée ${range}`);
+    const minus = line(item, 'button', '−');
+    minus.type = 'button';
+    minus.setAttribute('aria-label', `Retirer ${spec.name}`);
+    minus.disabled = locked || count === 0;
+    minus.addEventListener('click', () => {
+      picks.splice(picks.lastIndexOf(type), 1);
+      render();
+    });
+    const counter = line(item, 'span', String(count), 'pick-count');
+    counter.setAttribute('aria-label', `${count} ${spec.name}`);
+    const plus = line(item, 'button', '+');
+    plus.type = 'button';
+    plus.setAttribute('aria-label', `Ajouter ${spec.name}`);
+    plus.disabled = locked || picks.length >= MAX_UNITS || spent + spec.cost > BUDGET;
+    plus.addEventListener('click', () => {
+      picks.push(type);
+      render();
+    });
+    list.append(item);
+  }
+
+  $('draft-suggest').disabled = locked;
+  $('draft-clear').disabled = locked || picks.length === 0;
+  $('draft-confirm').hidden = locked;
+  $('draft-confirm').disabled = Boolean(checkArmy(picks));
+  const theirs = state.ready[other(seat)] ? 'Votre adversaire est prêt.' : 'Votre adversaire recrute…';
+  const noInfantry = picks.length && !picks.includes('inf') ? ' Sans infanterie, vous ne pourrez pas prendre le QG.' : '';
+  $('draft-state').textContent = locked ? `Armée validée. ${theirs}` : `${theirs}${noInfantry}`;
 }
 
 function renderStatus() {
@@ -255,21 +344,24 @@ function renderStatus() {
   if (refused) text = 'Cette salle est déjà complète.';
   else if (!paired) text = role === 'host' ? 'En attente de votre adversaire…' : 'Recherche de la partie…';
   else if (state.winner === 'draw') text = 'Égalité';
+  else if (!state.winner && state.phase === 'draft') text = draftLocked() ? 'En attente de l’adversaire…' : 'Recrutez votre armée';
   else if (state.winner) text = state.winner === seat ? 'Victoire !' : 'Défaite';
   else text = state.turn === seat ? 'À vous de jouer' : 'Tour de l’adversaire';
   if (status.textContent !== text) status.textContent = text; // évite les annonces répétées
-  status.className = paired && !state.winner && state.turn === seat ? 'mine' : '';
+  const myTurn = paired && !state.winner && state.phase === 'battle' && state.turn === seat;
+  status.className = myTurn || (paired && !state.winner && !draftLocked()) ? 'mine' : '';
 
   $('side').textContent = `Vous commandez les ${PLAYER_NAMES[seat]}`;
   $('side').className = `side ${seat}`;
-  $('turn').textContent = state ? `Tour ${Math.min(state.turnNumber, TURN_LIMIT)} / ${TURN_LIMIT}` : '';
+  $('turn').textContent = !state ? '' : state.phase === 'draft' ? 'Recrutement'
+    : `Tour ${Math.min(state.turnNumber, TURN_LIMIT)} / ${TURN_LIMIT}`;
   $('presence').textContent = !paired ? '' : online ? '● Adversaire connecté' : '○ Adversaire injoignable';
   $('presence').className = online ? 'online' : 'offline';
   $('invite').hidden = paired || refused || role !== 'host';
   $('room-code').textContent = room;
   $('invite-link').value = inviteLink();
 
-  const myTurn = paired && !state.winner && state.turn === seat;
+  $('end-turn').hidden = state?.phase === 'draft' && !state.winner;
   $('end-turn').disabled = !myTurn;
   $('resign').hidden = !paired || Boolean(state?.winner);
   $('resign').textContent = resignArmed ? 'Confirmer l’abandon' : 'Abandonner';
@@ -286,8 +378,9 @@ function render() {
   if (targetId && (!view.state || view.state.turn !== view.seat || !unitById(view.state, targetId))) targetId = null;
   renderBoard();
   renderStatus();
+  renderDraft();
   // Ne reconstruit le panneau que s'il change, pour ne pas voler les clics pendant les pings.
-  const signature = JSON.stringify([view.state?.game, view.state?.version, selectedId, targetId, inspected]);
+  const signature = JSON.stringify([view.state?.game, view.state?.version, view.state?.phase, selectedId, targetId, inspected]);
   if ($('info').dataset.signature !== signature) {
     $('info').dataset.signature = signature;
     renderInfo();
@@ -320,6 +413,18 @@ $('resign').addEventListener('click', () => {
   render();
 });
 $('rematch').addEventListener('click', () => session.rematch());
+$('draft-suggest').addEventListener('click', () => {
+  picks = [...SUGGESTED];
+  render();
+});
+$('draft-clear').addEventListener('click', () => {
+  picks = [];
+  render();
+});
+$('draft-confirm').addEventListener('click', () => {
+  play({ type: 'draft', units: [...picks] });
+  render();
+});
 $('leave').addEventListener('click', leave);
 $('copy').addEventListener('click', async () => {
   try {

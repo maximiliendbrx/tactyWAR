@@ -16,24 +16,27 @@ export const TERRAIN = {
   H: { name: 'QG', defense: 3, foot: 1, wheel: 1 },
 };
 
+export const BUDGET = 100;
+export const MAX_UNITS = 8;
+
 export const UNITS = {
   inf: {
-    name: 'Infanterie', move: 3, minRange: 1, maxRange: 1, mobility: 'foot',
+    name: 'Infanterie', cost: 10, move: 3, minRange: 1, maxRange: 1, mobility: 'foot',
     damage: { inf: 5, recon: 3, tank: 2, arty: 5 },
     note: 'Seule à pouvoir prendre le QG et traverser les montagnes.',
   },
   recon: {
-    name: 'Éclaireur', move: 6, minRange: 1, maxRange: 1, mobility: 'wheel',
+    name: 'Éclaireur', cost: 15, move: 6, minRange: 1, maxRange: 1, mobility: 'wheel',
     damage: { inf: 7, recon: 5, tank: 2, arty: 7 },
     note: 'Très rapide, fort contre l’infanterie et l’artillerie.',
   },
   tank: {
-    name: 'Char', move: 5, minRange: 1, maxRange: 1, mobility: 'wheel',
+    name: 'Char', cost: 25, move: 5, minRange: 1, maxRange: 1, mobility: 'wheel',
     damage: { inf: 6, recon: 8, tank: 5, arty: 8 },
     note: 'La force de frappe principale.',
   },
   arty: {
-    name: 'Artillerie', move: 3, minRange: 2, maxRange: 3, mobility: 'wheel',
+    name: 'Artillerie', cost: 20, move: 3, minRange: 2, maxRange: 3, mobility: 'wheel',
     damage: { inf: 7, recon: 6, tank: 6, arty: 6 },
     note: 'Tire à 2 ou 3 cases, mais pas après s’être déplacée.',
   },
@@ -53,36 +56,49 @@ export const MAP = [
 
 export const HQ = { blue: { x: 0, y: 3 }, red: { x: 11, y: 4 } };
 
-const BLUE_ARMY = [
-  ['inf', 1, 2],
-  ['inf', 2, 4],
-  ['tank', 2, 3],
-  ['tank', 1, 5],
-  ['recon', 2, 1],
-  ['arty', 0, 4],
-];
+// Zone de déploiement des Bleus (les Rouges ont la symétrie à 180°), du plus au moins exposé.
+// Deux colonnes seulement : aucune unité ne peut attaquer dès le premier tour.
+const FRONT = [3, 4, 2, 5, 1, 6, 0, 7].map((y) => ({ x: 1, y }));
+const BACK = [4, 2, 5, 1, 6, 0, 7].map((y) => ({ x: 0, y }));
+const ORDER = ['tank', 'recon', 'inf', 'arty'];
 
 export const other = (player) => (player === 'blue' ? 'red' : 'blue');
+
+export const armyCost = (types) => types.reduce((sum, t) => sum + UNITS[t].cost, 0);
+
+export function checkArmy(types) {
+  if (!Array.isArray(types) || !types.every((t) => Object.hasOwn(UNITS, t))) return 'Composition invalide.';
+  if (types.length === 0) return 'Choisissez au moins une unité.';
+  if (types.length > MAX_UNITS) return `${MAX_UNITS} unités au maximum.`;
+  if (armyCost(types) > BUDGET) return `Budget dépassé (${armyCost(types)} / ${BUDGET}).`;
+  return null;
+}
+
+/** Place une armée dans sa zone : unités de contact devant, artillerie derrière. */
+export function deploy(player, types) {
+  const front = [...FRONT];
+  const back = [...BACK];
+  const sorted = [...types].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
+  return sorted.map((type, i) => {
+    const spot = type === 'arty' ? back.shift() ?? front.shift() : front.shift() ?? back.shift();
+    const { x, y } = player === 'blue' ? spot : { x: WIDTH - 1 - spot.x, y: HEIGHT - 1 - spot.y };
+    return { id: `${player[0]}${i}`, type, owner: player, x, y, hp: MAX_HP, moved: false, attacked: false };
+  });
+}
 export const terrainAt = (x, y) => TERRAIN[MAP[y][x]];
 export const distance = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 export const unitAt = (state, x, y) => state.units.find((u) => u.x === x && u.y === y);
 export const unitById = (state, id) => state.units.find((u) => u.id === id);
 const inside = (x, y) => x >= 0 && y >= 0 && x < WIDTH && y < HEIGHT;
 
+/** Nouvelle partie : chaque camp commence par recruter son armée. */
 export function createGame(game = 1) {
-  const units = [];
-  BLUE_ARMY.forEach(([type, x, y], i) => {
-    units.push({ id: `b${i}`, type, owner: 'blue', x, y, hp: MAX_HP, moved: false, attacked: false });
-    units.push({
-      id: `r${i}`, type, owner: 'red', x: WIDTH - 1 - x, y: HEIGHT - 1 - y,
-      hp: MAX_HP, moved: false, attacked: false,
-    });
-  });
   const starter = game % 2 === 1 ? 'blue' : 'red'; // alterne à chaque revanche
   return {
-    game, version: 0, turn: starter, turnNumber: 1, units,
+    game, version: 0, phase: 'draft', ready: { blue: false, red: false },
+    turn: starter, turnNumber: 1, units: [],
     winner: null, reason: null,
-    log: [`La bataille commence. Aux ${PLAYER_NAMES[starter]} de jouer.`],
+    log: [`Recrutement : ${BUDGET} points pour composer votre armée.`],
   };
 }
 
@@ -144,7 +160,7 @@ export function forecast(attacker, defender) {
 }
 
 export const canAct = (state, unit) =>
-  !state.winner && unit.owner === state.turn &&
+  !state.winner && state.phase === 'battle' && unit.owner === state.turn &&
   (reachable(state, unit).length > 0 || targets(state, unit).length > 0);
 
 function finish(state, winner, reason) {
@@ -208,6 +224,20 @@ export function applyAction(previous, action, player) {
 
   if (action.type === 'resign') {
     finish(state, other(player), `Les ${PLAYER_NAMES[player]} abandonnent.`);
+  } else if (action.type === 'draft') {
+    if (state.phase !== 'draft') throw new Error('Le recrutement est terminé.');
+    if (state.ready[player]) throw new Error('Votre armée est déjà validée.');
+    const problem = checkArmy(action.units);
+    if (problem) throw new Error(problem);
+    state.units.push(...deploy(player, action.units));
+    state.ready[player] = true;
+    state.log.push(`Les ${PLAYER_NAMES[player]} ont validé leur armée.`);
+    if (state.ready[other(player)]) {
+      state.phase = 'battle';
+      state.log.push(`La bataille commence. Aux ${PLAYER_NAMES[state.turn]} de jouer.`);
+    }
+  } else if (state.phase !== 'battle') {
+    throw new Error('Terminez d’abord le recrutement.');
   } else {
     if (player !== state.turn) throw new Error('Ce n’est pas votre tour.');
     if (action.type === 'end') {
@@ -256,10 +286,12 @@ export function isValidState(s) {
   const int = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
   return Boolean(
     s && int(s.game, 1, 1e6) && int(s.version, 0, 1e6) && PLAYERS.includes(s.turn) &&
+    (s.phase === 'draft' || s.phase === 'battle') &&
+    s.ready && typeof s.ready.blue === 'boolean' && typeof s.ready.red === 'boolean' &&
     int(s.turnNumber, 1, TURN_LIMIT + 1) &&
     (s.winner === null || s.winner === 'draw' || PLAYERS.includes(s.winner)) &&
     Array.isArray(s.log) && s.log.length <= 40 && s.log.every((l) => typeof l === 'string' && l.length < 300) &&
-    Array.isArray(s.units) && s.units.length <= BLUE_ARMY.length * 2 &&
+    Array.isArray(s.units) && s.units.length <= MAX_UNITS * 2 &&
     s.units.every((u) =>
       u && typeof u.id === 'string' && Object.hasOwn(UNITS, u.type) && PLAYERS.includes(u.owner) &&
       int(u.x, 0, WIDTH - 1) && int(u.y, 0, HEIGHT - 1) && int(u.hp, 1, MAX_HP)),

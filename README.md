@@ -6,7 +6,9 @@ Jeu de tactique militaire au tour par tour, à deux, dans le navigateur.
 
 1. Un joueur clique sur **Créer une partie** et envoie le lien d’invitation.
 2. L’autre ouvre le lien : il commande les Rouges.
-3. Victoire en détruisant l’armée adverse ou en gardant une infanterie sur le QG ennemi pendant un tour adverse.
+3. Chacun recrute son armée en secret : 100 points, 8 unités au maximum
+   (infanterie 10, éclaireur 15, artillerie 20, char 25). Elle se déploie près du QG.
+4. Victoire en détruisant l’armée adverse ou en gardant une infanterie sur le QG ennemi pendant un tour adverse.
 
 ## Lancer en local
 
@@ -29,7 +31,8 @@ Sans ces valeurs, le jeu fonctionne seulement entre deux onglets du même naviga
 ## Limites de cette version
 
 - Pas de comptes : le code de salle suffit pour rejoindre. La première personne arrivée prend la place.
-- Chaque navigateur applique les règles ; un joueur qui modifie son code pourrait tricher.
+- Chaque navigateur applique les règles ; un joueur qui modifie son code pourrait tricher,
+  ou voir l’armée adverse avant la bataille (elle est seulement masquée à l’écran).
 - La partie reprend après un rechargement, mais pas si l’onglet est fermé.
 
 ## Organisation
