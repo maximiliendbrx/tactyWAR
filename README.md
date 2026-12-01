@@ -1,15 +1,30 @@
 # tactyWAR
 
-Jeu de tactique militaire au tour par tour, à deux, dans le navigateur.
+Jeu de tactique militaire au tour par tour, contre l’ordinateur ou à deux, dans le navigateur.
 
 ## Jouer
 
-1. Un joueur clique sur **Créer une partie** et envoie le lien d’invitation.
-2. L’autre ouvre le lien : il commande les Rouges.
-3. Chacun recrute son armée en secret : 100 points, 8 unités au maximum
-   (infanterie 10, éclaireur 15, artillerie 20, char 25). Elle se déploie près du QG.
-4. Victoire en détruisant l’armée adverse ou en gardant une infanterie sur le QG ennemi
-   pendant un tour adverse. Après 30 tours chacun, le camp qui a le plus de points de vie gagne.
+- **Seul :** cliquez sur **Jouer contre l’ordinateur**.
+- **À deux :** un joueur clique sur **Créer une partie** et envoie le lien d’invitation ;
+  l’autre l’ouvre et commande les Rouges.
+
+Chacun recrute son armée en secret (100 points, 8 unités au maximum), qui se déploie près du QG.
+Victoire en détruisant l’armée adverse ou en gardant une infanterie sur le QG ennemi pendant un tour
+adverse. Après 30 tours chacun, le camp qui a le plus de points de vie gagne.
+
+| Unité | Coût | Mouvement | Portée | Vue |
+|---|---|---|---|---|
+| Infanterie | 10 | 4 | 1 | 3 |
+| Éclaireur | 15 | 8 | 1 | **7** |
+| Char | 25 | 6 | 1 | 2 |
+| Artillerie | 20 | 4 | 2–3 | 1 |
+
+### Brouillard de guerre
+
+- Un ennemi n’apparaît que dans le champ de vision de vos troupes, de votre QG (2 cases)
+  ou d’une base avancée tenue (1 case). On ne peut tirer que sur un ennemi repéré :
+  l’artillerie a besoin d’éclaireurs.
+- Une unité qui bute sur un ennemi caché est stoppée (embuscade) et ne peut plus agir ce tour.
 
 ### Objectifs annexes et renforts
 
@@ -27,7 +42,7 @@ La carte (18 × 12) compte 6 **dépôts** et 2 **bases avancées**.
 npm start
 ```
 
-Puis ouvrir http://localhost:8321. Les tests (règles, multijoueur et 300 parties simulées) :
+Puis ouvrir http://localhost:8321. Les tests (règles, multijoueur, ordinateur et parties simulées) :
 
 ```bash
 npm test
@@ -37,7 +52,7 @@ npm test
 
 Les deux joueurs communiquent par **Supabase Realtime** (relais de messages, aucune donnée enregistrée).
 Renseigner `supabaseUrl` et `supabaseKey` (clé *publishable* uniquement) dans `js/config.js`.
-Sans ces valeurs, le jeu fonctionne seulement entre deux onglets du même navigateur.
+Sans ces valeurs, le jeu à deux fonctionne seulement entre deux onglets du même navigateur.
 
 ## Publier une nouvelle version
 
@@ -47,15 +62,18 @@ Sinon un navigateur peut mélanger anciens et nouveaux fichiers pendant quelques
 ## Limites de cette version
 
 - Pas de comptes : le code de salle suffit pour rejoindre. La première personne arrivée prend la place.
-- Chaque navigateur applique les règles ; un joueur qui modifie son code pourrait tricher,
-  ou voir l’armée adverse avant la bataille (elle est seulement masquée à l’écran).
+- Chaque navigateur applique les règles et connaît toute la partie : le brouillard est un masque à
+  l’écran, qu’un joueur sachant ouvrir les outils de son navigateur peut contourner.
 - La partie reprend après un rechargement ou un « Quitter », mais pas si l’onglet est fermé.
+- Un seul niveau d’ordinateur.
 
 ## Organisation
 
 | Fichier | Rôle |
 |---|---|
-| `js/engine.js` | Carte, unités et règles |
+| `js/engine.js` | Carte, unités, vision et règles |
+| `js/ai.js` | Décisions de l’ordinateur |
+| `js/solo.js` | Partie contre l’ordinateur |
 | `js/session.js` | Synchronisation entre les deux joueurs |
 | `js/net.js` | Connexion au serveur |
 | `js/ui.js`, `js/art.js` | Affichage |

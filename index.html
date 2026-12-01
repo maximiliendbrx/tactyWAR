@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>tactyWAR — tactique militaire en ligne</title>
-  <meta name="description" content="Jeu de tactique au tour par tour, à deux, directement dans le navigateur.">
+  <meta name="description" content="Jeu de tactique au tour par tour, contre l’ordinateur ou à deux, dans le navigateur.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23141a14'/%3E%3Cpath d='M16 4l3.5 8H28l-7 5.5L23.5 27 16 21.5 8.5 27 11 17.5 4 12h8.5z' fill='%23d9a441'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=4">
-  <script type="module" src="js/ui.js?v=4"></script>
+  <link rel="stylesheet" href="css/style.css?v=5">
+  <script type="module" src="js/ui.js?v=5"></script>
 </head>
 <body>
   <header class="masthead">
     <h1>tacty<span>WAR</span></h1>
-    <p>Tactique au tour par tour · 2 joueurs en ligne</p>
+    <p>Tactique au tour par tour · contre l’ordinateur ou à 2 en ligne</p>
   </header>
 
   <noscript><p class="notice">Activez JavaScript pour jouer.</p></noscript>
@@ -25,7 +25,12 @@
 
     <div class="lobby-grid">
       <section class="card">
-        <h2>Nouvelle partie</h2>
+        <h2>Jouer seul</h2>
+        <p>Affrontez l’ordinateur tout de suite. Il est soumis au même brouillard de guerre que vous.</p>
+        <button id="solo" type="button" class="primary">Jouer contre l’ordinateur</button>
+      </section>
+      <section class="card">
+        <h2>Jouer à deux</h2>
         <p>Créez une salle, envoyez le lien à votre adversaire et prenez le commandement des Bleus.</p>
         <button id="create" type="button" class="primary">Créer une partie</button>
       </section>
@@ -54,16 +59,20 @@
         <li><strong>Renforts :</strong> dépensez vos crédits pendant votre tour. Les nouvelles troupes arrivent à 2 cases
           au plus de votre QG, ou à côté d’une base avancée que vous tenez, et agissent au tour suivant
           (12 unités au maximum).</li>
+        <li><strong>Brouillard de guerre :</strong> vous ne voyez les ennemis que dans le champ de vision de vos
+          troupes, de votre QG (2 cases) et de vos bases avancées (1 case). On ne peut tirer que sur un ennemi repéré.</li>
+        <li><strong>Embuscade :</strong> une unité qui bute sur un ennemi caché s’arrête et ne peut plus agir ce tour.</li>
         <li><strong>Aucun hasard :</strong> les dégâts dépendent du type d’unité, de ses points de vie et du terrain.</li>
         <li><strong>Riposte :</strong> une unité attaquée au contact réplique, sauf l’artillerie.</li>
         <li><strong>Villes :</strong> elles protègent et rendent 2 points de vie au début de votre tour.</li>
         <li><strong>Limite :</strong> après 30 tours chacun, le camp qui conserve le plus de points de vie l’emporte.</li>
       </ul>
       <dl>
-        <dt>Infanterie · 10</dt><dd>Lente ; seule à capturer les objectifs et le QG, et à franchir les montagnes.</dd>
-        <dt>Éclaireur · 15</dt><dd>Très rapide ; chasse l’infanterie et l’artillerie.</dd>
-        <dt>Char · 25</dt><dd>Puissant et mobile.</dd>
-        <dt>Artillerie · 20</dt><dd>Tire à 2 ou 3 cases, mais pas après s’être déplacée.</dd>
+        <dt>Infanterie · 10</dt><dd>Vue 3. Lente ; seule à capturer les objectifs et le QG, et à franchir les montagnes.</dd>
+        <dt>Éclaireur · 15</dt><dd>Vue 7. Les yeux de l’armée : très rapide ; chasse l’infanterie et l’artillerie.</dd>
+        <dt>Char · 25</dt><dd>Vue 2. Puissant et mobile, mais il voit mal.</dd>
+        <dt>Artillerie · 20</dt><dd>Vue 1. Tire à 2 ou 3 cases sur un ennemi repéré par vos troupes, mais pas après
+          s’être déplacée.</dd>
       </dl>
     </section>
   </main>
@@ -97,7 +106,8 @@
         </div>
         <p class="scroll-hint muted">Faites glisser la carte pour voir tout le champ de bataille.</p>
         <ul class="legend">
-          <li><span class="swatch neutral"></span>Objectif libre</li>
+          <li><span class="swatch fog"></span>Hors de vue</li>
+          <li><span class="swatch neutral"></span>Objectif libre ou non repéré</li>
           <li><span class="swatch held-blue"></span>Tenu par les Bleus</li>
           <li><span class="swatch held-red"></span>Tenu par les Rouges</li>
         </ul>

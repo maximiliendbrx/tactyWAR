@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BUDGET, HEIGHT, HQ, MAP, MAX_FIELD, MAX_UNITS, OBJECTIVES, TERRAIN, TURN_LIMIT, UNITS, WIDTH,
+  BUDGET, HEIGHT, HQ, HQ_SPAWN_RADIUS, HQ_VISION, MAP, MAX_FIELD, MAX_UNITS, OBJECTIVES, TERRAIN, TURN_LIMIT, UNITS, WIDTH,
   applyAction, armyCost, buyProblem, canAct, createGame, deploy, distance, forecast, income,
-  isValidState, reachable, spawnCells, targets, unitById,
+  isValidState, logFor, reachable, sees, spawnCells, targets, unitById, visibleCells, visibleUnits,
 } from '../js/engine.js';
 
 const unit = (id, type, owner, x, y, hp = 10) =>
@@ -135,6 +135,7 @@ test('les dégâts dépendent des PV et du terrain, avec riposte au contact', ()
 test('l’artillerie tire à distance, sans riposte et pas après un déplacement', () => {
   const state = scenario([
     unit('g', 'arty', 'blue', 13, 3), unit('d', 'inf', 'red', 15, 3), unit('n', 'inf', 'red', 13, 2),
+    unit('s', 'recon', 'blue', 13, 6), // l’éclaireur repère la cible
   ]);
   assert.deepEqual(targets(state, state.units[0]).map((u) => u.id), ['d']);
   assert.equal(forecast(state.units[0], state.units[1]).taken, 0);
@@ -277,4 +278,117 @@ test('un état réseau malformé est rejeté', () => {
   assert.ok(!isValidState({ ...game, owners: { '4,2': 'vert' } }));
   const { credits, ...old } = game;
   assert.ok(!isValidState(old), 'état d’une ancienne version');
+});
+
+// ---- Brouillard de guerre ----
+
+const ids = (units) => units.map((u) => u.id).sort();
+
+test('un ennemi n’est connu que s’il est dans le champ de vision', () => {
+  const foe = (x) => unit('e', 'inf', 'red', x, 0);
+  const spotted = (type, x) =>
+    ids(visibleUnits(scenario([unit('a', type, 'blue', 5, 0), foe(x)]), 'blue')).includes('e');
+  for (const [type, spec] of Object.entries(UNITS)) {
+    assert.ok(spotted(type, 5 + spec.vision), `${type} à ${spec.vision}`);
+    assert.ok(!spotted(type, 5 + spec.vision + 1), `${type} à ${spec.vision + 1}`);
+  }
+  const others = ['inf', 'tank', 'arty'].map((t) => UNITS[t].vision);
+  assert.ok(UNITS.recon.vision >= 2 * Math.max(...others), 'l’éclaireur voit bien plus loin');
+});
+
+test('le QG et les bases tenues surveillent leurs abords, et tout renfort arrive en vue', () => {
+  assert.ok(HQ_VISION >= HQ_SPAWN_RADIUS);
+  const far = unit('a', 'inf', 'blue', 17, 0);
+  const state = scenario([far, unit('e', 'tank', 'red', 2, 5), unit('f', 'tank', 'red', 3, 5)]);
+  assert.deepEqual(ids(visibleUnits(state, 'blue')), ['a', 'e']);
+  for (const o of OBJECTIVES.filter((spot) => spot.tile === 'B')) {
+    assert.ok(TERRAIN.B.vision >= TERRAIN.B.spawnRadius);
+    const held = { ...state, owners: { [`${o.x},${o.y}`]: 'blue' } };
+    assert.ok(sees(held, 'blue', { x: o.x + 1, y: o.y }));
+    for (const type of Object.keys(UNITS)) {
+      const seen = visibleCells(held, 'blue');
+      assert.ok(spawnCells(held, 'blue', type).every((c) => seen.has(`${c.x},${c.y}`)));
+    }
+  }
+});
+
+test('en fin de partie tout est dévoilé', () => {
+  const state = scenario([unit('a', 'arty', 'blue', 0, 0), unit('e', 'tank', 'red', 17, 11)]);
+  assert.equal(visibleUnits(state, 'blue').length, 1);
+  const over = applyAction(state, { type: 'resign' }, 'red');
+  assert.equal(visibleUnits(over, 'blue').length, 2);
+});
+
+test('l’artillerie a besoin d’un éclaireur pour tirer', () => {
+  const blind = scenario([unit('g', 'arty', 'blue', 13, 3), unit('d', 'inf', 'red', 16, 3)]);
+  assert.equal(targets(blind, blind.units[0]).length, 0);
+  assert.throws(() => applyAction(blind, { type: 'attack', id: 'g', target: 'd' }, 'blue'), /impossible/);
+  const spotter = scenario([...blind.units, unit('s', 'recon', 'blue', 13, 7)]);
+  assert.deepEqual(ids(targets(spotter, spotter.units[0])), ['d']);
+});
+
+test('un ennemi caché ne bloque pas les cases proposées, un ennemi repéré si', () => {
+  // Le char voit à 2 cases ; l'ennemi est à 4.
+  const hidden = scenario([unit('t', 'tank', 'blue', 12, 11), unit('e', 'inf', 'red', 16, 11)]);
+  assert.ok(has(reachable(hidden, hidden.units[0]), 16, 11), 'la case ne trahit pas sa présence');
+  const seen = scenario([...hidden.units, unit('s', 'recon', 'blue', 12, 10)]);
+  assert.ok(!has(reachable(seen, seen.units[0]), 16, 11));
+});
+
+test('embuscade : l’unité s’arrête devant l’ennemi caché et ne peut plus agir', () => {
+  const state = scenario([unit('t', 'tank', 'blue', 12, 11), unit('e', 'inf', 'red', 16, 11)]);
+  const after = applyAction(state, { type: 'move', id: 't', x: 17, y: 11 }, 'blue');
+  const tank = unitById(after, 't');
+  assert.equal(tank.y, 11);
+  assert.equal(tank.x, 15);
+  assert.ok(tank.moved && tank.attacked);
+  assert.equal(targets(after, tank).length, 0);
+  assert.ok(logFor(after, 'blue').some((l) => l.startsWith('Embuscade')));
+});
+
+test('après une embuscade on ne finit jamais sur un allié', () => {
+  // L'artillerie (vue 1) est à 2 cases de l'ennemi : il reste caché derrière elle.
+  const state = scenario([
+    unit('t', 'tank', 'blue', 11, 11), unit('a', 'arty', 'blue', 13, 11), unit('e', 'inf', 'red', 15, 11),
+  ]);
+  const after = applyAction(state, { type: 'move', id: 't', x: 16, y: 11 }, 'blue');
+  const tank = unitById(after, 't');
+  assert.deepEqual([tank.x, tank.y], [14, 11]);
+  assert.equal(new Set(after.units.map((u) => `${u.x},${u.y}`)).size, after.units.length);
+});
+
+test('le journal ne révèle pas ce que l’adversaire ne voit pas', () => {
+  const base = scenario(
+    [unit('i', 'inf', 'blue', 3, 2), unit('d', 'tank', 'red', 17, 11)],
+    { credits: { blue: 20, red: 0 } },
+  );
+  let state = applyAction(base, { type: 'move', id: 'i', x: 4, y: 2 }, 'blue');
+  state = applyAction(state, { type: 'buy', unit: 'inf', x: 1, y: 5 }, 'blue');
+  state = end(end(state));
+  const mine = logFor(state, 'blue').join(' | ');
+  const theirs = logFor(state, 'red').join(' | ');
+  assert.match(mine, /capturent/);
+  assert.match(mine, /Renfort/);
+  assert.match(mine, /recevez 5/);
+  assert.doesNotMatch(theirs, /capturent|Renfort|crédits/);
+
+  // Un objectif perdu est signalé à son ancien propriétaire, sans dire qui est là.
+  const lost = scenario(
+    [unit('e', 'inf', 'red', 5, 2), unit('d', 'tank', 'blue', 17, 11)],
+    { turn: 'red', owners: { '4,2': 'blue' } },
+  );
+  const taken = applyAction(lost, { type: 'move', id: 'e', x: 4, y: 2 }, 'red');
+  assert.ok(logFor(taken, 'blue').includes('Vous avez perdu un objectif : dépôt.'));
+  assert.doesNotMatch(logFor(taken, 'blue').join(), /capturent/);
+});
+
+test('un tir venu du brouillard n’indique pas qui a tiré', () => {
+  const state = scenario([
+    unit('g', 'arty', 'blue', 13, 3), unit('s', 'recon', 'blue', 13, 7), unit('d', 'tank', 'red', 16, 3),
+  ]);
+  const after = applyAction(state, { type: 'attack', id: 'g', target: 'd' }, 'blue');
+  assert.match(logFor(after, 'red').at(-1), /hors de vue : votre char perd/);
+  assert.doesNotMatch(logFor(after, 'red').join(), /Artillerie/);
+  assert.match(logFor(after, 'blue').at(-1), /Artillerie \(Bleus\) frappe/);
+  assert.ok(isValidState(after));
 });

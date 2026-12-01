@@ -1,17 +1,19 @@
 import {
   BUDGET, HEIGHT, HQ, MAP, MAX_FIELD, MAX_HP, MAX_UNITS, PLAYER_NAMES, TERRAIN, TURN_LIMIT, UNITS, WIDTH,
-  armyCost, buyProblem, canAct, checkArmy, deploy, forecast, income, other, ownerOf, reachable,
-  spawnCells, targets, unitAt, unitById,
-} from './engine.js?v=4';
-import { createSession } from './session.js?v=4';
-import { isOnlineConfigured, openTransport } from './net.js?v=4';
-import { TERRAIN_ART, UNIT_ART } from './art.js?v=4';
+  armyCost, buyProblem, canAct, checkArmy, deploy, forecast, income, logFor, other, ownerOf, reachable,
+  spawnCells, targets, unitById, visibleCells, visibleUnits,
+} from './engine.js?v=5';
+import { createSession } from './session.js?v=5';
+import { createSoloSession } from './solo.js?v=5';
+import { isOnlineConfigured, openTransport } from './net.js?v=5';
+import { TERRAIN_ART, UNIT_ART } from './art.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = 'tactywar-rooms';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 6;
-const SUGGESTED = ['inf', 'inf', 'inf', 'tank', 'tank'];
+const SOLO = 'SOLO'; // fiche de la partie contre l'ordinateur (jamais un code de salle)
+const SUGGESTED = ['inf', 'inf', 'inf', 'recon', 'tank', 'tank'];
 
 let session = null;
 let view = null;
@@ -33,13 +35,28 @@ const isMyTurn = () => Boolean(view?.paired && view.state.phase === 'battle' &&
 const rangeText = (spec) =>
   (spec.minRange === spec.maxRange ? `${spec.maxRange}` : `${spec.minRange}–${spec.maxRange}`);
 
-/** Unités visibles : pendant le recrutement, seulement les siennes (ou l'aperçu). */
+/**
+ * Unités affichées : au combat, les siennes et les ennemis repérés ;
+ * pendant le recrutement, seulement les siennes (ou l'aperçu).
+ */
 function shownUnits() {
   const { state, seat } = view;
   if (!state) return [];
-  if (state.phase === 'battle') return state.units;
+  if (state.phase === 'battle') return visibleUnits(state, seat);
   if (state.ready[seat]) return state.units.filter((u) => u.owner === seat);
   return checkArmy(picks) ? [] : deploy(seat, picks).map((u) => ({ ...u, ghost: true }));
+}
+
+/** Cases observées, ou null quand tout est visible (recrutement, fin de partie). */
+function sight() {
+  const { state, seat } = view;
+  return state && state.phase === 'battle' && !state.winner ? visibleCells(state, seat) : null;
+}
+
+/** Camp qui tient un objectif, tel que le joueur peut le savoir. */
+function knownHolder(state, x, y, seen) {
+  const holder = ownerOf(state, x, y);
+  return holder === view.seat || !seen || seen.has(`${x},${y}`) ? holder : null;
 }
 
 // sessionStorage : propre à chaque onglet, conservé quand on recharge la page.
@@ -81,32 +98,43 @@ function lobbyMessage(text, isError = false) {
   $('lobby-error').className = isError ? 'error' : 'muted';
 }
 
+function showGame(code, search) {
+  room = code;
+  history.replaceState(null, '', search);
+  $('lobby').hidden = true;
+  $('game').hidden = false;
+  lobbyMessage('');
+}
+
+/** Affiche chaque changement de la partie et la mémorise pour pouvoir la reprendre. */
+const follow = (code) => (next, data) => {
+  view = next;
+  storage.write((value) => {
+    value.active = code;
+    value.rooms[code] = data;
+  });
+  render();
+};
+
+function busy(value) {
+  connecting = value;
+  $('create').disabled = $('join').disabled = $('solo').disabled = value;
+}
+
 async function enter(code, requestedRole) {
   if (connecting) return;
-  connecting = true;
-  $('create').disabled = $('join').disabled = true;
+  busy(true);
   lobbyMessage('Connexion au serveur…');
   try {
     const transport = await openTransport(code);
     const saved = storage.read().rooms[code] ?? null;
-    room = code;
-    history.replaceState(null, '', `?salle=${code}`);
-    $('lobby').hidden = true;
-    $('game').hidden = false;
-    lobbyMessage('');
+    showGame(code, `?salle=${code}`);
     session = createSession({
       transport,
       role: saved?.role ?? requestedRole,
       playerId: saved?.playerId ?? randomString(16),
       saved,
-      onChange(next, data) {
-        view = next;
-        storage.write((value) => {
-          value.active = code;
-          value.rooms[code] = data;
-        });
-        render();
-      },
+      onChange: follow(code),
     });
     view = session.view();
     render();
@@ -114,9 +142,21 @@ async function enter(code, requestedRole) {
     console.error(error);
     lobbyMessage('Connexion impossible au serveur de jeu. Vérifiez votre réseau et réessayez.', true);
   } finally {
-    connecting = false;
-    $('create').disabled = $('join').disabled = false;
+    busy(false);
   }
+}
+
+/** Partie contre l'ordinateur : sans réseau, reprise là où on l'avait laissée. */
+function enterSolo({ resumeFinished = false } = {}) {
+  if (connecting) return;
+  const saved = storage.read().rooms[SOLO] ?? null;
+  showGame(SOLO, '?mode=ordi');
+  session = createSoloSession({
+    saved: saved?.state?.winner && !resumeFinished ? null : saved,
+    onChange: follow(SOLO),
+  });
+  view = session.view();
+  render();
 }
 
 function leave() {
@@ -164,7 +204,7 @@ function onCell(x, y) {
   }
 
   const myTurn = isMyTurn();
-  const unit = unitAt(state, x, y);
+  const unit = shownUnits().find((u) => u.x === x && u.y === y);
   const selected = selectedId && unitById(state, selectedId);
 
   if (myTurn && selected?.owner === seat && unit && unit.owner !== seat &&
@@ -224,6 +264,7 @@ function renderBoard() {
     selectedId, targetId, buyType, picks)) return;
 
   const units = shownUnits();
+  const seen = sight();
   const selected = state && selectedId ? unitById(state, selectedId) : null;
   const myUnit = selected && selected.owner === seat && isMyTurn();
   const moves = new Set(myUnit && !buyType ? reachable(state, selected).map((c) => `${c.x},${c.y}`) : []);
@@ -238,9 +279,11 @@ function renderBoard() {
     const unit = units.find((u) => u.x === x && u.y === y);
     const hqOwner = tile === 'H' ? (x === HQ.blue.x && y === HQ.blue.y ? 'blue' : 'red') : null;
     const isObjective = Boolean(TERRAIN[tile].income);
-    const holder = state && isObjective ? ownerOf(state, x, y) : null;
+    const holder = state && isObjective ? knownHolder(state, x, y, seen) : null;
+    const hidden = Boolean(seen) && !seen.has(key);
 
     cell.className = `cell t-${tile === '.' ? 'plain' : tile}`;
+    if (hidden) cell.classList.add('fog');
     if (hqOwner) cell.classList.add(`hq-${hqOwner}`);
     if (isObjective) cell.classList.add('objective', holder ? `held-${holder}` : 'neutral');
     if (moves.has(key)) cell.classList.add('can-move');
@@ -252,15 +295,14 @@ function renderBoard() {
     cell.innerHTML = `<span class="ground">${TERRAIN_ART[tile]}</span>`;
     let name = TERRAIN[tile].name;
     if (hqOwner) name += ` des ${PLAYER_NAMES[hqOwner]}`;
-    if (isObjective) name += holder ? ` tenu par les ${PLAYER_NAMES[holder]}` : ' neutre';
+    if (isObjective) name += holder ? ` tenu par les ${PLAYER_NAMES[holder]}` : hidden ? '' : ' neutre';
+    if (hidden) name += ' (hors de vue)';
     let label = `${name}, colonne ${x + 1}, ligne ${y + 1}`;
     if (unit) {
       const token = document.createElement('span');
       token.className = `unit ${unit.owner}`;
-      // Grisée : unité du camp actif qui ne peut plus rien faire (jamais en fin de partie).
-      if (state.phase === 'battle' && !state.winner && unit.owner === state.turn && !canAct(state, unit)) {
-        token.classList.add('spent');
-      }
+      // Grisée : une de vos unités qui ne peut plus rien faire pendant votre tour.
+      if (isMyTurn() && unit.owner === seat && !canAct(state, unit)) token.classList.add('spent');
       if (unit.ghost) token.classList.add('ghost');
       // Le camp ennemi regarde vers la gauche de l'écran.
       if (unit.owner !== seat) token.classList.add('mirrored');
@@ -289,14 +331,18 @@ function line(parent, tag, text, className) {
 
 function terrainText(state, { x, y }) {
   const tile = TERRAIN[MAP[y][x]];
+  const seen = sight();
+  const hidden = Boolean(seen) && !seen.has(`${x},${y}`);
   const parts = [`Terrain : ${tile.name}`, `protection ${tile.defense * 10} %`];
   if (MAP[y][x] === 'c') parts.push('soigne 2 PV par tour');
   if (tile.income) {
-    const holder = ownerOf(state, x, y);
+    const holder = knownHolder(state, x, y, seen);
     parts.push(`+${tile.income} crédits par tour`);
     if (tile.spawnRadius) parts.push('les renforts peuvent y arriver');
-    parts.push(holder ? `tenu par les ${PLAYER_NAMES[holder]}` : 'neutre : amenez-y une infanterie');
+    if (holder) parts.push(`tenu par les ${PLAYER_NAMES[holder]}`);
+    else if (!hidden) parts.push('neutre : amenez-y une infanterie');
   }
+  if (hidden) parts.push('hors de vue : des ennemis peuvent s’y cacher');
   return parts.join(' · ');
 }
 
@@ -315,7 +361,8 @@ function renderInfo() {
   if (selected) {
     const spec = UNITS[selected.type];
     line(panel, 'h3', `${spec.name} · ${PLAYER_NAMES[selected.owner]}`);
-    line(panel, 'p', `PV ${selected.hp}/${MAX_HP} · Mouvement ${spec.move} · Portée ${rangeText(spec)}`, 'stats');
+    line(panel, 'p', `PV ${selected.hp}/${MAX_HP} · Mouvement ${spec.move} · Portée ${rangeText(spec)} `
+      + `· Vue ${spec.vision}`, 'stats');
     line(panel, 'p', spec.note, 'muted');
   }
   const spot = selected ?? inspected;
@@ -337,7 +384,8 @@ function renderInfo() {
         : 'Cette unité a terminé son tour.', 'muted');
   } else if (!selected && state.phase === 'draft') {
     line(panel, 'p', 'Vos troupes se placent automatiquement dans les deux colonnes près de votre QG : '
-      + 'unités de contact devant, artillerie derrière. L’armée adverse reste cachée jusqu’à la bataille.', 'muted');
+      + 'unités de contact devant, artillerie derrière. Au combat, vous ne verrez les ennemis '
+      + 'que près de vos troupes : emmenez des éclaireurs.', 'muted');
   } else if (!selected) {
     line(panel, 'p', 'Touchez une unité ou une case pour voir ses capacités.', 'muted');
   }
@@ -350,7 +398,7 @@ function unitRow(type, seat, unitLabel) {
   const icon = line(item, 'span', '', `pick-icon ${seat}`);
   icon.innerHTML = UNIT_ART[type];
   const name = line(item, 'span', spec.name, 'pick-name');
-  line(name, 'small', `${spec.cost} ${unitLabel} · mouv. ${spec.move} · portée ${rangeText(spec)}`);
+  line(name, 'small', `${spec.cost} ${unitLabel} · mouv. ${spec.move} · portée ${rangeText(spec)} · vue ${spec.vision}`);
   return item;
 }
 
@@ -403,10 +451,13 @@ function renderDraft() {
   $('draft-clear').disabled = locked || picks.length === 0;
   $('draft-confirm').hidden = locked;
   $('draft-confirm').disabled = Boolean(checkArmy(picks));
-  const theirs = state.ready[other(seat)] ? 'Votre adversaire est prêt.' : 'Votre adversaire recrute…';
+  const theirs = view.solo ? 'L’ordinateur est prêt.'
+    : state.ready[other(seat)] ? 'Votre adversaire est prêt.' : 'Votre adversaire recrute…';
   const noInfantry = picks.length && !picks.includes('inf')
     ? ' Sans infanterie, vous ne pourrez prendre ni les objectifs ni le QG.' : '';
-  $('draft-state').textContent = locked ? `Armée validée. ${theirs}` : `${theirs}${noInfantry}`;
+  const noScout = picks.length && !picks.includes('recon')
+    ? ' Sans éclaireur, vous verrez l’ennemi très tard.' : '';
+  $('draft-state').textContent = locked ? `Armée validée. ${theirs}` : `${theirs}${noInfantry}${noScout}`;
 }
 
 function renderShop() {
@@ -455,7 +506,8 @@ function renderStatus() {
   else if (state.winner === 'draw') text = 'Égalité';
   else if (state.winner) text = state.winner === seat ? 'Victoire !' : 'Défaite';
   else if (state.phase === 'draft') text = draftLocked() ? 'En attente de l’adversaire…' : 'Recrutez votre armée';
-  else text = state.turn === seat ? 'À vous de jouer' : 'Tour de l’adversaire';
+  else if (state.turn === seat) text = 'À vous de jouer';
+  else text = view.solo ? 'Tour de l’ordinateur…' : 'Tour de l’adversaire';
   if (status.textContent !== text) status.textContent = text; // évite les annonces répétées
   const mine = isMyTurn() || (paired && inDraft() && !draftLocked());
   status.className = mine ? 'mine' : '';
@@ -467,14 +519,15 @@ function renderStatus() {
   $('side').className = searching ? 'muted' : `side ${seat}`;
   $('turn').textContent = !state ? '' : state.phase === 'draft' ? 'Recrutement'
     : `Tour ${Math.min(state.turnNumber, TURN_LIMIT)} / ${TURN_LIMIT}`;
-  $('credits').textContent = paired && state.phase === 'battle'
-    ? `Crédits : ${state.credits[seat]} · adversaire : ${state.credits[other(seat)]}` : '';
-  $('presence').textContent = !paired ? '' : online ? '● Adversaire connecté'
-    : left ? '○ Adversaire parti' : '○ Adversaire injoignable';
-  $('presence').className = online ? 'online' : 'offline';
+  $('credits').textContent = paired && state.phase === 'battle' ? `Crédits : ${state.credits[seat]}` : '';
+  $('presence').textContent = view.solo ? 'Contre l’ordinateur' : !paired ? ''
+    : online ? '● Adversaire connecté' : left ? '○ Adversaire parti' : '○ Adversaire injoignable';
+  $('presence').className = view.solo ? '' : online ? 'online' : 'offline';
   $('invite').hidden = paired || refused || role !== 'host';
-  $('room-code').textContent = room;
-  if ($('invite-link').value !== inviteLink()) $('invite-link').value = inviteLink();
+  if (!$('invite').hidden) {
+    $('room-code').textContent = room;
+    if ($('invite-link').value !== inviteLink()) $('invite-link').value = inviteLink();
+  }
 
   $('end-turn').hidden = !paired || state.phase !== 'battle' || Boolean(state.winner);
   $('end-turn').disabled = !isMyTurn();
@@ -483,16 +536,18 @@ function renderStatus() {
   $('rematch').hidden = !paired || !state.winner;
 
   const log = $('log');
-  if (changedSince(log, state?.game, state?.version)) {
+  if (changedSince(log, state?.game, state?.version, seat)) {
     log.replaceChildren();
-    for (const entry of [...(state?.log ?? [])].reverse()) line(log, 'li', entry);
+    for (const text of (state ? logFor(state, seat) : []).reverse()) line(log, 'li', text);
   }
 }
 
 function render() {
   if (!view) return;
-  if (view.state && selectedId && !unitById(view.state, selectedId)) selectedId = targetId = null;
-  if (targetId && (!isMyTurn() || !unitById(view.state, targetId))) targetId = null;
+  // Une unité détruite ou repassée dans le brouillard ne reste pas sélectionnée.
+  const known = new Set(shownUnits().map((u) => u.id));
+  if (selectedId && !known.has(selectedId)) selectedId = targetId = null;
+  if (targetId && (!isMyTurn() || !known.has(targetId))) targetId = null;
   if (buyType && (!isMyTurn() || buyProblem(view.state, view.seat, buyType))) buyType = null;
   renderBoard();
   renderStatus();
@@ -501,6 +556,7 @@ function render() {
   renderInfo();
 }
 
+$('solo').addEventListener('click', () => enterSolo());
 $('create').addEventListener('click', () => enter(randomString(CODE_LENGTH), 'host'));
 $('join-form').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -564,6 +620,9 @@ window.addEventListener('online', () => session?.tick());
 $('local-notice').hidden = isOnlineConfigured();
 
 // Reprise après rechargement, ou arrivée par un lien d'invitation.
-const invited = normalizeCode(new URLSearchParams(location.search).get('salle') ?? '');
-const resume = invited.length === CODE_LENGTH ? invited : storage.read().active;
-if (resume) enter(resume, 'guest');
+const query = new URLSearchParams(location.search);
+const invited = normalizeCode(query.get('salle') ?? '');
+const resume = invited.length === CODE_LENGTH ? invited
+  : query.get('mode') === 'ordi' ? SOLO : storage.read().active;
+if (resume === SOLO) enterSolo({ resumeFinished: true });
+else if (resume) enter(resume, 'guest');

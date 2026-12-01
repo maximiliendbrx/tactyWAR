@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   HQ, MAP, MAX_FIELD, OBJECTIVES, TERRAIN, UNITS,
-  buyProblem, distance, isValidState, ownerOf, reachable, spawnCells, targets,
+  buyProblem, distance, isValidState, ownerOf, reachable, spawnCells, targets, visibleCells, visibleUnits,
 } from '../js/engine.js';
 import { createSession } from '../js/session.js';
 
@@ -83,7 +83,7 @@ function decide(rand, state, seat) {
   const movers = mine.filter((u) => reachable(state, u).length);
   if (movers.length && rand() < 0.93) {
     const u = pick(rand, movers);
-    const enemies = state.units.filter((e) => e.owner !== seat);
+    const enemies = visibleUnits(state, seat).filter((e) => e.owner !== seat);
     const free = OBJECTIVES.filter((o) => ownerOf(state, o.x, o.y) !== seat);
     const enemyHq = HQ[seat === 'blue' ? 'red' : 'blue'];
     const goals = u.type === 'inf' ? [...free, enemyHq] : [...enemies, enemyHq];
@@ -106,13 +106,23 @@ function checkRules(state) {
     assert.ok(Number.isFinite(TERRAIN[MAP[u.y][u.x]][UNITS[u.type].mobility]), `${u.type} sur un terrain interdit`);
   }
   for (const p of ['blue', 'red']) {
+    const seen = visibleCells(state, p);
+    const known = visibleUnits(state, p);
+    // Brouillard : jamais de cible cachée, jamais de renfort hors de vue.
+    for (const u of known) assert.ok(u.owner === p || state.winner || seen.has(`${u.x},${u.y}`));
+    for (const u of state.units.filter((v) => v.owner === p)) {
+      assert.ok(targets(state, u).every((t) => known.includes(t)), 'cible invisible');
+    }
+    for (const type of Object.keys(UNITS)) {
+      assert.ok(spawnCells(state, p, type).every((c) => seen.has(`${c.x},${c.y}`)), 'renfort hors de vue');
+    }
     assert.ok(state.credits[p] >= 0);
     assert.ok(state.units.filter((u) => u.owner === p).length <= MAX_FIELD);
   }
 }
 
 test(`${GAMES} parties complètes à deux joueurs avec pertes de messages`, () => {
-  const stats = { wins: {}, buys: 0, captures: 0, actions: 0 };
+  const stats = { wins: {}, buys: 0, captures: 0, ambushes: 0, actions: 0 };
   for (let seed = 1; seed <= GAMES; seed += 1) {
     const rand = random(seed);
     const net = simulatedRoom(rand);
@@ -143,7 +153,9 @@ test(`${GAMES} parties complètes à deux joueurs avec pertes de messages`, () =
         if (action.type === 'buy') stats.buys += 1;
         stats.actions += 1;
         acted = true;
-        checkRules(player.view().state);
+        const after = player.view().state;
+        if (action.type === 'move' && after.log.at(-1).text.startsWith('Embuscade')) stats.ambushes += 1;
+        checkRules(after);
         net.flush();
       }
       // Personne ne peut agir, ou de temps en temps : les pings rattrapent les pertes.
@@ -166,5 +178,5 @@ test(`${GAMES} parties complètes à deux joueurs avec pertes de messages`, () =
     players.forEach((p) => p.close());
   }
   console.log(JSON.stringify(stats, null, 1));
-  assert.ok(stats.buys > 0 && stats.captures > 0);
+  assert.ok(stats.buys > 0 && stats.captures > 0 && stats.ambushes > 0);
 });

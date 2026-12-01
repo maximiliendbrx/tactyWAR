@@ -14,34 +14,37 @@ export const TERRAIN = {
   H: { name: 'QG', defense: 3, foot: 1, wheel: 1 },
   // Objectifs annexes : capturés par l'infanterie, ils rapportent des crédits.
   D: { name: 'Dépôt', defense: 2, foot: 1, wheel: 1, income: 5 },
-  B: { name: 'Base avancée', defense: 3, foot: 1, wheel: 1, income: 5, spawnRadius: 1 },
+  B: { name: 'Base avancée', defense: 3, foot: 1, wheel: 1, income: 5, spawnRadius: 1, vision: 1 },
 };
 
 export const BUDGET = 100; // armée de départ
 export const MAX_UNITS = 8; // unités au recrutement
 export const MAX_FIELD = 12; // unités en jeu par camp, renforts compris
+// Le QG voit aussi loin qu'on peut y recruter, comme les bases avancées :
+// un renfort n'arrive donc jamais sur une case hors de vue.
 export const HQ_SPAWN_RADIUS = 2;
+export const HQ_VISION = 2;
 
 export const UNITS = {
   inf: {
-    name: 'Infanterie', cost: 10, move: 4, minRange: 1, maxRange: 1, mobility: 'foot',
+    name: 'Infanterie', cost: 10, move: 4, vision: 3, minRange: 1, maxRange: 1, mobility: 'foot',
     damage: { inf: 5, recon: 3, tank: 2, arty: 5 },
     note: 'Seule à capturer les objectifs et le QG, et à traverser les montagnes.',
   },
   recon: {
-    name: 'Éclaireur', cost: 15, move: 8, minRange: 1, maxRange: 1, mobility: 'wheel',
+    name: 'Éclaireur', cost: 15, move: 8, vision: 7, minRange: 1, maxRange: 1, mobility: 'wheel',
     damage: { inf: 7, recon: 5, tank: 2, arty: 7 },
-    note: 'Très rapide, fort contre l’infanterie et l’artillerie.',
+    note: 'Les yeux de l’armée : très rapide et voit très loin. Fort contre l’infanterie et l’artillerie.',
   },
   tank: {
-    name: 'Char', cost: 25, move: 6, minRange: 1, maxRange: 1, mobility: 'wheel',
+    name: 'Char', cost: 25, move: 6, vision: 2, minRange: 1, maxRange: 1, mobility: 'wheel',
     damage: { inf: 6, recon: 8, tank: 5, arty: 8 },
-    note: 'La force de frappe principale.',
+    note: 'La force de frappe principale, mais il voit mal.',
   },
   arty: {
-    name: 'Artillerie', cost: 20, move: 4, minRange: 2, maxRange: 3, mobility: 'wheel',
+    name: 'Artillerie', cost: 20, move: 4, vision: 1, minRange: 2, maxRange: 3, mobility: 'wheel',
     damage: { inf: 7, recon: 6, tank: 6, arty: 6 },
-    note: 'Tire à 2 ou 3 cases, mais pas après s’être déplacée.',
+    note: 'Tire à 2 ou 3 cases sur un ennemi repéré par vos troupes, mais pas après s’être déplacée.',
   },
 };
 
@@ -113,8 +116,55 @@ export function createGame(game = 1) {
     turn: starter, turnNumber: 1, units: [],
     credits: { blue: 0, red: 0 }, owners: {},
     winner: null, reason: null,
-    log: [`Recrutement : ${BUDGET} points pour composer votre armée.`],
+    log: [{ text: `Recrutement : ${BUDGET} points pour composer votre armée.` }],
   };
+}
+
+/** Ajoute une ligne au journal, pour les deux camps ou pour le seul camp `to`. */
+function note(state, text, to) {
+  state.log.push(to ? { text, to } : { text });
+}
+
+/** Lignes du journal qu'un joueur a le droit de lire. */
+export const logFor = (state, player) =>
+  state.log.filter((entry) => !entry.to || entry.to === player).map((entry) => entry.text);
+
+// ---- Brouillard de guerre ----
+
+/** Points d'observation d'un camp : ses troupes, son QG et ses bases avancées. */
+function lookouts(state, player) {
+  const spots = state.units.filter((u) => u.owner === player)
+    .map((u) => ({ x: u.x, y: u.y, range: UNITS[u.type].vision }));
+  spots.push({ ...HQ[player], range: HQ_VISION });
+  for (const o of OBJECTIVES) {
+    const range = TERRAIN[o.tile].vision;
+    if (range && state.owners[cellKey(o.x, o.y)] === player) spots.push({ x: o.x, y: o.y, range });
+  }
+  return spots;
+}
+
+/** Le camp voit-il cette case ? */
+export const sees = (state, player, cell) =>
+  lookouts(state, player).some((spot) => distance(spot, cell) <= spot.range);
+
+/** Toutes les cases observées par un camp. */
+export function visibleCells(state, player) {
+  const spots = lookouts(state, player);
+  const cells = new Set();
+  for (let y = 0; y < HEIGHT; y += 1) {
+    for (let x = 0; x < WIDTH; x += 1) {
+      if (spots.some((spot) => distance(spot, { x, y }) <= spot.range)) cells.add(cellKey(x, y));
+    }
+  }
+  return cells;
+}
+
+/** Unités connues d'un camp : les siennes et les ennemis repérés (tout en fin de partie). */
+export function visibleUnits(state, player) {
+  if (state.winner) return state.units;
+  const spots = lookouts(state, player);
+  return state.units.filter((u) =>
+    u.owner === player || spots.some((spot) => distance(spot, u) <= spot.range));
 }
 
 export const ownerOf = (state, x, y) => state.owners[cellKey(x, y)] ?? null;
@@ -160,12 +210,15 @@ export function buyProblem(state, player, type) {
   return null;
 }
 
-/** Cases où l'unité peut s'arrêter ce tour-ci. */
-export function reachable(state, unit) {
-  if (unit.moved || unit.attacked) return [];
+/**
+ * Meilleurs trajets depuis la position de l'unité, d'après ce que SON camp sait :
+ * un ennemi non repéré ne bloque pas (on le découvre en butant dessus).
+ */
+function explore(state, unit) {
   const spec = UNITS[unit.type];
-  const best = new Map([[cellKey(unit.x, unit.y), 0]]);
-  const queue = [{ x: unit.x, y: unit.y, cost: 0 }];
+  const known = new Map(visibleUnits(state, unit.owner).map((u) => [cellKey(u.x, u.y), u]));
+  const paths = new Map([[cellKey(unit.x, unit.y), { x: unit.x, y: unit.y, cost: 0, from: null }]]);
+  const queue = [...paths.values()];
   while (queue.length) {
     queue.sort((a, b) => a.cost - b.cost);
     const here = queue.shift();
@@ -175,28 +228,33 @@ export function reachable(state, unit) {
       if (!inside(x, y)) continue;
       const cost = here.cost + terrainAt(x, y)[spec.mobility];
       if (cost > spec.move) continue;
-      const occupant = unitAt(state, x, y);
-      if (occupant && occupant.owner !== unit.owner) continue;
       const key = cellKey(x, y);
-      if (best.has(key) && best.get(key) <= cost) continue;
-      best.set(key, cost);
-      queue.push({ x, y, cost });
+      const occupant = known.get(key);
+      if (occupant && occupant.owner !== unit.owner) continue;
+      if (paths.has(key) && paths.get(key).cost <= cost) continue;
+      const step = { x, y, cost, from: here };
+      paths.set(key, step);
+      queue.push(step);
     }
   }
-  return [...best.keys()]
-    .map((key) => {
-      const [x, y] = key.split(',').map(Number);
-      return { x, y };
-    })
-    .filter(({ x, y }) => !unitAt(state, x, y));
+  return { paths, known };
 }
 
-/** Ennemis que l'unité peut attaquer depuis sa position actuelle. */
+/** Cases où l'unité peut tenter de s'arrêter ce tour-ci. */
+export function reachable(state, unit) {
+  if (unit.moved || unit.attacked) return [];
+  const { paths, known } = explore(state, unit);
+  return [...paths.entries()]
+    .filter(([key]) => !known.has(key))
+    .map(([, { x, y }]) => ({ x, y }));
+}
+
+/** Ennemis repérés que l'unité peut attaquer depuis sa position actuelle. */
 export function targets(state, unit) {
   if (unit.attacked) return [];
   const spec = UNITS[unit.type];
   if (spec.minRange > 1 && unit.moved) return [];
-  return state.units.filter((enemy) => {
+  return visibleUnits(state, unit.owner).filter((enemy) => {
     const d = distance(unit, enemy);
     return enemy.owner !== unit.owner && d >= spec.minRange && d <= spec.maxRange;
   });
@@ -224,7 +282,7 @@ export const canAct = (state, unit) =>
 function finish(state, winner, reason) {
   state.winner = winner;
   state.reason = reason;
-  state.log.push(reason);
+  note(state, reason);
 }
 
 function checkElimination(state) {
@@ -268,41 +326,80 @@ function endTurn(state) {
   for (const u of state.units) {
     if (u.owner === next && MAP[u.y][u.x] === 'c') u.hp = Math.min(MAX_HP, u.hp + 2);
   }
-  state.log.push(`Aux ${PLAYER_NAMES[next]} de jouer.`);
+  note(state, `Aux ${PLAYER_NAMES[next]} de jouer.`);
   const gain = income(state, next);
   if (gain) {
     state.credits[next] += gain;
-    state.log.push(`Les ${PLAYER_NAMES[next]} reçoivent ${gain} crédits.`);
+    note(state, `Vous recevez ${gain} crédits.`, next);
   }
 }
 
 function moveUnit(state, unit, { x, y }, player) {
   if (!reachable(state, unit).some((c) => c.x === x && c.y === y)) throw new Error('Déplacement impossible.');
-  unit.x = x;
-  unit.y = y;
+  const route = [];
+  for (let step = explore(state, unit).paths.get(cellKey(x, y)); step.from; step = step.from) route.unshift(step);
+
+  // On avance case par case ; un ennemi caché arrête l'unité sur la dernière case libre.
+  let stop = { x: unit.x, y: unit.y };
+  let ambush = false;
+  for (const cell of route) {
+    const occupant = unitAt(state, cell.x, cell.y);
+    if (occupant && occupant.owner !== player) {
+      ambush = true;
+      break;
+    }
+    if (!occupant || occupant === unit) stop = { x: cell.x, y: cell.y };
+  }
+  unit.x = stop.x;
+  unit.y = stop.y;
   unit.moved = true;
-  if (unit.type !== 'inf') return;
-  const hq = HQ[other(player)];
-  if (x === hq.x && y === hq.y) state.log.push(`L’infanterie des ${PLAYER_NAMES[player]} occupe le QG adverse !`);
+  if (ambush) {
+    unit.attacked = true;
+    note(state, `Embuscade ! ${UNITS[unit.type].name} (${PLAYER_NAMES[player]}) tombe sur un ennemi caché et s’arrête.`);
+  }
+  if (unit.type === 'inf') occupy(state, stop, player);
+}
+
+/** L'infanterie qui arrive sur un objectif ou sur le QG adverse. */
+function occupy(state, { x, y }, player) {
+  const rival = other(player);
+  const hq = HQ[rival];
+  if (x === hq.x && y === hq.y) note(state, `L’infanterie des ${PLAYER_NAMES[player]} occupe le QG adverse !`);
   const tile = terrainAt(x, y);
-  if (tile.income && ownerOf(state, x, y) !== player) {
-    state.owners[cellKey(x, y)] = player;
-    state.log.push(`Les ${PLAYER_NAMES[player]} capturent : ${tile.name.toLowerCase()} (+${tile.income} par tour).`);
+  const previous = ownerOf(state, x, y);
+  if (!tile.income || previous === player) return;
+  const witnessed = sees(state, rival, { x, y });
+  state.owners[cellKey(x, y)] = player;
+  const name = tile.name.toLowerCase();
+  const text = `Les ${PLAYER_NAMES[player]} capturent : ${name} (+${tile.income} par tour).`;
+  if (witnessed) {
+    note(state, text);
+  } else {
+    note(state, text, player);
+    if (previous === rival) note(state, `Vous avez perdu un objectif : ${name}.`, rival);
   }
 }
 
 function attack(state, unit, targetId, player) {
   const enemy = targets(state, unit).find((t) => t.id === targetId);
   if (!enemy) throw new Error('Attaque impossible.');
+  const rival = enemy.owner;
+  const spotted = sees(state, rival, unit); // avant les pertes, qui réduisent la vue
   const { dealt, taken } = forecast(unit, enemy);
   enemy.hp -= dealt;
   unit.hp -= taken;
   unit.attacked = true;
-  state.log.push(
-    `${UNITS[unit.type].name} (${PLAYER_NAMES[player]}) frappe ${UNITS[enemy.type].name.toLowerCase()} : ` +
-    `−${dealt}${taken ? `, riposte −${taken}` : ''}${enemy.hp <= 0 ? ' — détruit' : ''}.`,
-  );
-  if (unit.hp <= 0) state.log.push(`${UNITS[unit.type].name} (${PLAYER_NAMES[player]}) détruit par la riposte.`);
+  const destroyed = enemy.hp <= 0 ? ' — détruit' : '';
+  const report = `${UNITS[unit.type].name} (${PLAYER_NAMES[player]}) frappe ${UNITS[enemy.type].name.toLowerCase()} : ` +
+    `−${dealt}${taken ? `, riposte −${taken}` : ''}${destroyed}.`;
+  if (spotted) {
+    note(state, report);
+  } else {
+    note(state, report, player);
+    note(state, `Tir d’un ennemi hors de vue : votre ${UNITS[enemy.type].name.toLowerCase()} ` +
+      `perd ${dealt} PV${destroyed}.`, rival);
+  }
+  if (unit.hp <= 0) note(state, `${UNITS[unit.type].name} (${PLAYER_NAMES[player]}) détruit par la riposte.`);
   state.units = state.units.filter((u) => u.hp > 0);
   checkElimination(state);
 }
@@ -316,7 +413,8 @@ function buy(state, { unit: type, x, y }, player) {
   state.credits[player] -= UNITS[type].cost;
   // Le renfort n'agit qu'au tour suivant.
   state.units.push({ ...newUnit(`${player[0]}n${state.version}`, type, player, x, y), moved: true, attacked: true });
-  state.log.push(`Renfort des ${PLAYER_NAMES[player]} : ${UNITS[type].name.toLowerCase()}.`);
+  const text = `Renfort des ${PLAYER_NAMES[player]} : ${UNITS[type].name.toLowerCase()}.`;
+  note(state, text, sees(state, other(player), { x, y }) ? undefined : player);
 }
 
 /**
@@ -337,10 +435,10 @@ export function applyAction(previous, action, player) {
     if (problem) throw new Error(problem);
     state.units.push(...deploy(player, action.units));
     state.ready[player] = true;
-    state.log.push(`Les ${PLAYER_NAMES[player]} ont validé leur armée.`);
+    note(state, `Les ${PLAYER_NAMES[player]} ont validé leur armée.`);
     if (state.ready[other(player)]) {
       state.phase = 'battle';
-      state.log.push(`La bataille commence. Aux ${PLAYER_NAMES[state.turn]} de jouer.`);
+      note(state, `La bataille commence. Aux ${PLAYER_NAMES[state.turn]} de jouer.`);
     }
   } else if (state.phase !== 'battle') {
     throw new Error('Terminez d’abord le recrutement.');
@@ -360,7 +458,7 @@ export function applyAction(previous, action, player) {
   }
 
   state.version += 1;
-  state.log = state.log.slice(-30);
+  state.log = state.log.slice(-60);
   return state;
 }
 
@@ -377,7 +475,9 @@ export function isValidState(s) {
     s.credits && PLAYERS.every((p) => int(s.credits[p], 0, 1e6)) &&
     s.owners && typeof s.owners === 'object' &&
     Object.entries(s.owners).every(([key, p]) => objectiveKeys.has(key) && PLAYERS.includes(p)) &&
-    Array.isArray(s.log) && s.log.length <= 40 && s.log.every((l) => typeof l === 'string' && l.length < 300) &&
+    Array.isArray(s.log) && s.log.length <= 70 &&
+    s.log.every((l) => l && typeof l.text === 'string' && l.text.length < 300 &&
+      (l.to === undefined || PLAYERS.includes(l.to))) &&
     Array.isArray(s.units) && s.units.length <= MAX_FIELD * 2 &&
     s.units.every((u) =>
       u && typeof u.id === 'string' && Object.hasOwn(UNITS, u.type) && PLAYERS.includes(u.owner) &&

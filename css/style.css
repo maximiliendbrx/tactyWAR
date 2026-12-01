@@ -184,7 +184,11 @@ aside { display: grid; gap: 12px; }
 .objective.held-red { background: #96382e; box-shadow: inset 0 0 0 3px #ffa89c; }
 .objective .unit { inset: 12%; }
 
-.cell::after { content: ""; position: absolute; inset: 0; border-radius: 3px; pointer-events: none; }
+/* Brouillard de guerre : voile sur les cases non observées, sous les surbrillances. */
+.cell.fog::before { content: ""; position: absolute; inset: 0; z-index: 1; background: rgb(4 7 12 / 0.62); pointer-events: none; }
+.swatch.fog { background: #2b3324; box-shadow: inset 0 0 0 1px var(--line); }
+
+.cell::after { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: 3px; pointer-events: none; }
 .can-move::after { background: rgb(160 215 255 / 0.4); box-shadow: inset 0 0 0 2px #cfe9ff; }
 .can-spawn::after { background: rgb(130 235 110 / 0.42); box-shadow: inset 0 0 0 2px #b9ffa8; }
 .can-hit::after { box-shadow: inset 0 0 0 3px #ff3b25; background: rgb(255 60 30 / 0.2); }
