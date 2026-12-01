@@ -17,7 +17,7 @@ function random(seed) {
   };
 }
 
-const unit = (id, type, owner, x, y, hp = 10) =>
+const unit = (id, type, owner, x, y, hp = UNITS[type].hp) =>
   ({ id, type, owner, x, y, hp, moved: false, attacked: false });
 const scenario = (units, extra = {}) =>
   ({ ...createGame(), phase: 'battle', ready: { blue: true, red: true }, turn: 'red', units, ...extra });

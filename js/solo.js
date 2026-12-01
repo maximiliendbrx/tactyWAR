@@ -1,8 +1,8 @@
 // Partie contre l'ordinateur : même interface que la session à deux, sans réseau.
 // Le joueur commande les Bleus ; l'ordinateur joue les Rouges, une action à la fois.
 
-import { applyAction, createGame, isValidState } from './engine.js?v=5';
-import { aiAction } from './ai.js?v=5';
+import { applyAction, createGame, isValidState } from './engine.js?v=6';
+import { aiAction } from './ai.js?v=6';
 
 export const THINK_MS = 400;
 const HUMAN = 'blue';

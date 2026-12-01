@@ -1,20 +1,21 @@
 // Règles de tactyWAR. Aucune dépendance à la page : testable avec Node.
 
-export const MAX_HP = 10;
+// Version des règles : une partie commencée avec d'anciennes règles n'est pas reprise.
+export const RULES = 2;
 export const TURN_LIMIT = 60; // 30 tours par joueur
 export const PLAYERS = ['blue', 'red'];
 export const PLAYER_NAMES = { blue: 'Bleus', red: 'Rouges' };
 
 export const TERRAIN = {
-  '.': { name: 'Plaine', defense: 0, foot: 1, wheel: 1 },
-  f: { name: 'Forêt', defense: 2, foot: 1, wheel: 2 },
-  c: { name: 'Ville', defense: 3, foot: 1, wheel: 1 },
-  m: { name: 'Montagne', defense: 4, foot: 2, wheel: Infinity },
-  w: { name: 'Eau', defense: 0, foot: Infinity, wheel: Infinity },
-  H: { name: 'QG', defense: 3, foot: 1, wheel: 1 },
+  '.': { name: 'Plaine', foot: 1, wheel: 1 },
+  f: { name: 'Forêt', foot: 1, wheel: 2 },
+  c: { name: 'Ville', foot: 1, wheel: 1 },
+  m: { name: 'Montagne', foot: 2, wheel: Infinity },
+  w: { name: 'Eau', foot: Infinity, wheel: Infinity },
+  H: { name: 'QG', foot: 1, wheel: 1 },
   // Objectifs annexes : capturés par l'infanterie, ils rapportent des crédits.
-  D: { name: 'Dépôt', defense: 2, foot: 1, wheel: 1, income: 5 },
-  B: { name: 'Base avancée', defense: 3, foot: 1, wheel: 1, income: 5, spawnRadius: 1, vision: 1 },
+  D: { name: 'Dépôt', foot: 1, wheel: 1, income: 5 },
+  B: { name: 'Base avancée', foot: 1, wheel: 1, income: 5, spawnRadius: 1, vision: 1 },
 };
 
 export const BUDGET = 100; // armée de départ
@@ -27,23 +28,19 @@ export const HQ_VISION = 2;
 
 export const UNITS = {
   inf: {
-    name: 'Infanterie', cost: 10, move: 4, vision: 3, minRange: 1, maxRange: 1, mobility: 'foot',
-    damage: { inf: 5, recon: 3, tank: 2, arty: 5 },
+    name: 'Infanterie', cost: 10, hp: 10, attack: 3, move: 4, vision: 3, minRange: 1, maxRange: 1, mobility: 'foot',
     note: 'Seule à capturer les objectifs et le QG, et à traverser les montagnes.',
   },
   recon: {
-    name: 'Éclaireur', cost: 15, move: 8, vision: 7, minRange: 1, maxRange: 1, mobility: 'wheel',
-    damage: { inf: 7, recon: 5, tank: 2, arty: 7 },
-    note: 'Les yeux de l’armée : très rapide et voit très loin. Fort contre l’infanterie et l’artillerie.',
+    name: 'Éclaireur', cost: 15, hp: 8, attack: 3, move: 8, vision: 7, minRange: 1, maxRange: 1, mobility: 'wheel',
+    note: 'Les yeux de l’armée : très rapide et voit très loin, mais fragile.',
   },
   tank: {
-    name: 'Char', cost: 25, move: 6, vision: 2, minRange: 1, maxRange: 1, mobility: 'wheel',
-    damage: { inf: 6, recon: 8, tank: 5, arty: 8 },
-    note: 'La force de frappe principale, mais il voit mal.',
+    name: 'Char', cost: 25, hp: 18, attack: 7, move: 6, vision: 2, minRange: 1, maxRange: 1, mobility: 'wheel',
+    note: 'Le plus solide et le plus puissant, mais il voit mal.',
   },
   arty: {
-    name: 'Artillerie', cost: 20, move: 4, vision: 1, minRange: 2, maxRange: 3, mobility: 'wheel',
-    damage: { inf: 7, recon: 6, tank: 6, arty: 6 },
+    name: 'Artillerie', cost: 20, hp: 8, attack: 6, move: 4, vision: 1, minRange: 2, maxRange: 3, mobility: 'wheel',
     note: 'Tire à 2 ou 3 cases sur un ennemi repéré par vos troupes, mais pas après s’être déplacée.',
   },
 };
@@ -94,7 +91,7 @@ export function checkArmy(types) {
 }
 
 const newUnit = (id, type, owner, x, y) =>
-  ({ id, type, owner, x, y, hp: MAX_HP, moved: false, attacked: false });
+  ({ id, type, owner, x, y, hp: UNITS[type].hp, moved: false, attacked: false });
 
 /** Place une armée dans sa zone : unités de contact devant, artillerie derrière. */
 export function deploy(player, types) {
@@ -112,7 +109,7 @@ export function deploy(player, types) {
 export function createGame(game = 1) {
   const starter = game % 2 === 1 ? 'blue' : 'red'; // alterne à chaque revanche
   return {
-    game, version: 0, phase: 'draft', ready: { blue: false, red: false },
+    rules: RULES, game, version: 0, phase: 'draft', ready: { blue: false, red: false },
     turn: starter, turnNumber: 1, units: [],
     credits: { blue: 0, red: 0 }, owners: {},
     winner: null, reason: null,
@@ -260,18 +257,14 @@ export function targets(state, unit) {
   });
 }
 
-export function damage(attacker, defender, attackerHp = attacker.hp) {
-  const base = UNITS[attacker.type].damage[defender.type];
-  const cover = 1 - terrainAt(defender.x, defender.y).defense / 10;
-  return Math.max(1, Math.round(base * (attackerHp / MAX_HP) * cover));
-}
-
-/** Résultat prévu d'une attaque (les combats ne comportent aucun hasard). */
+/**
+ * Résultat prévu d'une attaque : la cible perd autant de points de vie que l'attaque
+ * de l'assaillant. Au contact, si elle survit, elle riposte de la même façon.
+ */
 export function forecast(attacker, defender) {
-  const dealt = Math.min(defender.hp, damage(attacker, defender));
-  const left = defender.hp - dealt;
-  const counters = left > 0 && distance(attacker, defender) === 1 && UNITS[defender.type].minRange === 1;
-  const taken = counters ? Math.min(attacker.hp, damage(defender, attacker, left)) : 0;
+  const dealt = Math.min(defender.hp, UNITS[attacker.type].attack);
+  const counters = defender.hp > dealt && distance(attacker, defender) === 1 && UNITS[defender.type].minRange === 1;
+  const taken = counters ? Math.min(attacker.hp, UNITS[defender.type].attack) : 0;
   return { dealt, taken };
 }
 
@@ -324,7 +317,7 @@ function endTurn(state) {
   }
 
   for (const u of state.units) {
-    if (u.owner === next && MAP[u.y][u.x] === 'c') u.hp = Math.min(MAX_HP, u.hp + 2);
+    if (u.owner === next && MAP[u.y][u.x] === 'c') u.hp = Math.min(UNITS[u.type].hp, u.hp + 2);
   }
   note(state, `Aux ${PLAYER_NAMES[next]} de jouer.`);
   const gain = income(state, next);
@@ -467,7 +460,7 @@ export function isValidState(s) {
   const int = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
   const objectiveKeys = new Set(OBJECTIVES.map((o) => cellKey(o.x, o.y)));
   return Boolean(
-    s && int(s.game, 1, 1e6) && int(s.version, 0, 1e6) && PLAYERS.includes(s.turn) &&
+    s && s.rules === RULES && int(s.game, 1, 1e6) && int(s.version, 0, 1e6) && PLAYERS.includes(s.turn) &&
     (s.phase === 'draft' || s.phase === 'battle') &&
     s.ready && typeof s.ready.blue === 'boolean' && typeof s.ready.red === 'boolean' &&
     int(s.turnNumber, 1, TURN_LIMIT + 1) &&
@@ -481,6 +474,6 @@ export function isValidState(s) {
     Array.isArray(s.units) && s.units.length <= MAX_FIELD * 2 &&
     s.units.every((u) =>
       u && typeof u.id === 'string' && Object.hasOwn(UNITS, u.type) && PLAYERS.includes(u.owner) &&
-      int(u.x, 0, WIDTH - 1) && int(u.y, 0, HEIGHT - 1) && int(u.hp, 1, MAX_HP)),
+      int(u.x, 0, WIDTH - 1) && int(u.y, 0, HEIGHT - 1) && int(u.hp, 1, UNITS[u.type].hp)),
   );
 }

@@ -1,12 +1,12 @@
 import {
-  BUDGET, HEIGHT, HQ, MAP, MAX_FIELD, MAX_HP, MAX_UNITS, PLAYER_NAMES, TERRAIN, TURN_LIMIT, UNITS, WIDTH,
+  BUDGET, HEIGHT, HQ, MAP, MAX_FIELD, MAX_UNITS, PLAYER_NAMES, TERRAIN, TURN_LIMIT, UNITS, WIDTH,
   armyCost, buyProblem, canAct, checkArmy, deploy, forecast, income, logFor, other, ownerOf, reachable,
   spawnCells, targets, unitById, visibleCells, visibleUnits,
-} from './engine.js?v=5';
-import { createSession } from './session.js?v=5';
-import { createSoloSession } from './solo.js?v=5';
-import { isOnlineConfigured, openTransport } from './net.js?v=5';
-import { TERRAIN_ART, UNIT_ART } from './art.js?v=5';
+} from './engine.js?v=6';
+import { createSession } from './session.js?v=6';
+import { createSoloSession } from './solo.js?v=6';
+import { isOnlineConfigured, openTransport } from './net.js?v=6';
+import { TERRAIN_ART, UNIT_ART } from './art.js?v=6';
 
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = 'tactywar-rooms';
@@ -14,6 +14,12 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 6;
 const SOLO = 'SOLO'; // fiche de la partie contre l'ordinateur (jamais un code de salle)
 const SUGGESTED = ['inf', 'inf', 'inf', 'recon', 'tank', 'tank'];
+const TERRAIN_NOTES = {
+  f: 'ralentit les véhicules',
+  m: 'réservée à l’infanterie, qui y avance lentement',
+  w: 'infranchissable',
+  c: 'soigne 2 PV par tour',
+};
 
 let session = null;
 let view = null;
@@ -307,17 +313,20 @@ function renderBoard() {
       // Le camp ennemi regarde vers la gauche de l'écran.
       if (unit.owner !== seat) token.classList.add('mirrored');
       token.innerHTML = UNIT_ART[unit.type];
-      const hp = document.createElement('b');
-      hp.textContent = unit.hp;
-      token.append(hp);
+      const spec = UNITS[unit.type];
+      line(token, 'i', spec.attack);
+      line(token, 'b', unit.hp, unit.hp < spec.hp ? 'hurt' : '');
       cell.append(token);
-      label = `${UNITS[unit.type].name}, camp des ${PLAYER_NAMES[unit.owner]}, ${unit.hp} points de vie. ${label}`;
+      label = `${spec.name}, camp des ${PLAYER_NAMES[unit.owner]}, ${unit.hp} points de vie, `
+        + `attaque ${spec.attack}. ${label}`;
     }
     if (moves.has(key)) label += '. Déplacement possible';
     if (spawns.has(key)) label += '. Renfort possible ici';
     if (unit && foes.has(unit.id)) label += '. Attaque possible';
     cell.setAttribute('aria-label', label);
-    cell.title = unit ? `${UNITS[unit.type].name} — ${unit.hp}/${MAX_HP} (${name})` : name;
+    cell.title = unit
+      ? `${UNITS[unit.type].name} — PV ${unit.hp}/${UNITS[unit.type].hp}, attaque ${UNITS[unit.type].attack} (${name})`
+      : name;
   }
 }
 
@@ -333,8 +342,8 @@ function terrainText(state, { x, y }) {
   const tile = TERRAIN[MAP[y][x]];
   const seen = sight();
   const hidden = Boolean(seen) && !seen.has(`${x},${y}`);
-  const parts = [`Terrain : ${tile.name}`, `protection ${tile.defense * 10} %`];
-  if (MAP[y][x] === 'c') parts.push('soigne 2 PV par tour');
+  const parts = [`Terrain : ${tile.name}`];
+  if (TERRAIN_NOTES[MAP[y][x]]) parts.push(TERRAIN_NOTES[MAP[y][x]]);
   if (tile.income) {
     const holder = knownHolder(state, x, y, seen);
     parts.push(`+${tile.income} crédits par tour`);
@@ -361,8 +370,8 @@ function renderInfo() {
   if (selected) {
     const spec = UNITS[selected.type];
     line(panel, 'h3', `${spec.name} · ${PLAYER_NAMES[selected.owner]}`);
-    line(panel, 'p', `PV ${selected.hp}/${MAX_HP} · Mouvement ${spec.move} · Portée ${rangeText(spec)} `
-      + `· Vue ${spec.vision}`, 'stats');
+    line(panel, 'p', `PV ${selected.hp}/${spec.hp} · Attaque ${spec.attack}`, 'power');
+    line(panel, 'p', `Mouvement ${spec.move} · Portée ${rangeText(spec)} · Vue ${spec.vision}`, 'stats');
     line(panel, 'p', spec.note, 'muted');
   }
   const spot = selected ?? inspected;
@@ -371,8 +380,10 @@ function renderInfo() {
   if (selected && target) {
     const { dealt, taken } = forecast(selected, target);
     const box = line(panel, 'div', '', 'forecast');
-    line(box, 'p', `${UNITS[target.type].name} : −${dealt} PV${dealt >= target.hp ? ' (détruit)' : ''}`);
-    line(box, 'p', taken ? `Riposte : −${taken} PV${taken >= selected.hp ? ' (vous perdez l’unité)' : ''}` : 'Aucune riposte');
+    line(box, 'p', `${UNITS[target.type].name} : ${target.hp} PV − ${dealt} = ${target.hp - dealt}`
+      + `${dealt >= target.hp ? ' (détruit)' : ''}`, 'power');
+    line(box, 'p', taken ? `Riposte : vos ${selected.hp} PV − ${taken} = ${selected.hp - taken}`
+      + `${taken >= selected.hp ? ' (unité perdue)' : ''}` : 'Aucune riposte');
     const button = line(box, 'button', 'Attaquer', 'primary');
     button.type = 'button';
     button.addEventListener('click', () => onCell(target.x, target.y));
@@ -398,6 +409,7 @@ function unitRow(type, seat, unitLabel) {
   const icon = line(item, 'span', '', `pick-icon ${seat}`);
   icon.innerHTML = UNIT_ART[type];
   const name = line(item, 'span', spec.name, 'pick-name');
+  line(name, 'small', `PV ${spec.hp} · Attaque ${spec.attack}`, 'power');
   line(name, 'small', `${spec.cost} ${unitLabel} · mouv. ${spec.move} · portée ${rangeText(spec)} · vue ${spec.vision}`);
   return item;
 }

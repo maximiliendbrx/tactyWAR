@@ -12,12 +12,18 @@ Chacun recrute son armée en secret (100 points, 8 unités au maximum), qui se d
 Victoire en détruisant l’armée adverse ou en gardant une infanterie sur le QG ennemi pendant un tour
 adverse. Après 30 tours chacun, le camp qui a le plus de points de vie gagne.
 
-| Unité | Coût | Mouvement | Portée | Vue |
-|---|---|---|---|---|
-| Infanterie | 10 | 4 | 1 | 3 |
-| Éclaireur | 15 | 8 | 1 | **7** |
-| Char | 25 | 6 | 1 | 2 |
-| Artillerie | 20 | 4 | 2–3 | 1 |
+| Unité | Coût | PV | Attaque | Mouvement | Portée | Vue |
+|---|---|---|---|---|---|---|
+| Infanterie | 10 | 10 | 3 | 4 | 1 | 3 |
+| Éclaireur | 15 | 8 | 3 | 8 | 1 | **7** |
+| Char | 25 | 18 | 7 | 6 | 1 | 2 |
+| Artillerie | 20 | 8 | 6 | 4 | 2–3 | 1 |
+
+### Combat
+
+Une attaque retire à la cible autant de points de vie (PV) que l’attaque de l’assaillant.
+Au contact, une unité qui survit riposte de la même façon (sauf l’artillerie). À 0 PV, elle est détruite.
+Les villes rendent 2 PV par tour. Le terrain ne modifie pas les dégâts.
 
 ### Brouillard de guerre
 

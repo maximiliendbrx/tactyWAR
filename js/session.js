@@ -3,7 +3,7 @@
 // Pendant le recrutement, les deux camps choisissent en même temps : l'invité envoie
 // son armée à l'hôte, qui l'enregistre et renvoie l'état (pas de conflit possible).
 
-import { applyAction, createGame, isValidState } from './engine.js?v=5';
+import { applyAction, createGame, isValidState } from './engine.js?v=6';
 
 export const PING_MS = 3000;
 export const OFFLINE_MS = 12000;

@@ -1,6 +1,6 @@
 // Transport des messages entre les deux joueurs.
 
-import { CONFIG } from './config.js?v=5';
+import { CONFIG } from './config.js?v=6';
 
 const SUPABASE_LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
 const CONNECT_TIMEOUT_MS = 20000;

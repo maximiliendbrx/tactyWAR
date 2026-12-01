@@ -4,7 +4,7 @@
 import {
   HEIGHT, HQ, MAP, OBJECTIVES, TERRAIN, UNITS, WIDTH,
   buyProblem, cellKey, distance, forecast, other, ownerOf, reachable, spawnCells, visibleCells, visibleUnits,
-} from './engine.js?v=5';
+} from './engine.js?v=6';
 
 const ARMIES = [
   ['inf', 'inf', 'inf', 'recon', 'tank', 'tank'],
@@ -14,7 +14,7 @@ const ASSAULT_TURN = 36; // ensuite, tout le monde marche sur le QG adverse
 const WATCH_RADIUS = 8; // infanterie adverse plus proche : on bloque le QG
 
 const value = (unit) => UNITS[unit.type].cost;
-const cover = ({ x, y }) => TERRAIN[MAP[y][x]].defense;
+const full = (unit) => UNITS[unit.type].hp;
 const same = (a, b) => a.x === b.x && a.y === b.y;
 const nearest = (from, list) => [...list].sort((a, b) => distance(from, a) - distance(from, b))[0];
 
@@ -99,7 +99,8 @@ function garrison(mind) {
 
 function attackScore(mind, unit, foe) {
   const { dealt, taken } = forecast(unit, foe);
-  let score = (dealt / 10) * value(foe) - (taken / 10) * value(unit) * 0.8 + cover(unit) * 0.5;
+  // Part de la valeur de chaque unité perdue dans l'échange.
+  let score = (dealt / full(foe)) * value(foe) - (taken / full(unit)) * value(unit) * 0.8;
   if (dealt >= foe.hp) score += value(foe) * 0.6;
   if (taken >= unit.hp) score -= value(unit) * 0.6;
   if (foe.type === 'inf' && same(foe, mind.home)) score += 200; // il va prendre le QG
@@ -166,7 +167,7 @@ function scout(mind) {
     if (opportunity && opportunity.score > 8) continue; // l'attaque passe avant
     const order = improve(mind, u, (cell) =>
       unseen.filter((c) => distance(c, cell) <= UNITS.recon.vision).length * 0.2
-      - toTarget(cell) * 0.3 - danger(mind, cell) * 6 + cover(cell) * 0.2);
+      - toTarget(cell) * 0.3 - danger(mind, cell) * 6);
     if (order) return order;
   }
   return null;
@@ -204,7 +205,9 @@ function advance(mind) {
       // L'artillerie se poste à 3 cases ; les autres vont au contact.
       const progress = gunner ? -Math.abs(distance(cell, goal) - 3) * 2 : -cost(cell);
       const risk = u.type === 'arty' ? danger(mind, cell) * 2 : 0;
-      return progress + cover(cell) * 0.2 - risk;
+      // Une unité blessée apprécie de se reposer en ville.
+      const rest = u.hp < full(u) && MAP[cell.y][cell.x] === 'c' ? 1.5 : 0;
+      return progress + rest - risk;
     });
     if (order) return order;
   }

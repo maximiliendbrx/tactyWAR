@@ -77,7 +77,7 @@ input { background: #0d110b; color: var(--text); min-width: 0; flex: 1; }
 #invite { margin-bottom: 12px; }
 #room-code { color: var(--text); letter-spacing: 0.2em; }
 
-.battle { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 16px; align-items: start; }
+.battle { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 aside { display: grid; gap: 12px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .actions .primary { flex: 1 1 100%; }
@@ -97,7 +97,8 @@ aside { display: grid; gap: 12px; }
 .pick-name { line-height: 1.25; }
 .pick-name small { display: block; color: var(--muted); }
 .pick-count { min-width: 1.6em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
-#draft-list button { width: 36px; height: 36px; padding: 0; font-size: 1.2rem; }
+#draft-list li { column-gap: 6px; }
+#draft-list button { width: 32px; height: 36px; padding: 0; font-size: 1.2rem; }
 #draft .row { margin: 0; }
 #draft .row button { flex: 1; }
 .unit.ghost { opacity: 0.75; border-style: dashed; }
@@ -163,18 +164,25 @@ aside { display: grid; gap: 12px; }
 .unit.red { background: var(--red); }
 .unit.mirrored svg { transform: scaleX(-1); }
 .unit.spent { filter: grayscale(0.7) brightness(0.65); }
-.unit b {
-  position: absolute;
-  right: -3px;
-  bottom: -3px;
+/* Deux pastilles sur chaque unité : attaque à gauche, points de vie à droite. */
+.unit i, .unit b, .badge {
   min-width: 1.5em;
   padding: 0 2px;
   border-radius: 4px;
-  background: #10130d;
-  font-size: clamp(8px, 1.3vw, 13px);
+  font-style: normal;
+  font-weight: 700;
   line-height: 1.35;
   text-align: center;
 }
+.unit i, .unit b { position: absolute; bottom: -3px; font-size: clamp(8px, 1.2vw, 13px); }
+.unit i { left: -3px; }
+.unit b { right: -3px; }
+.unit i, .badge.atk { background: var(--accent); color: #17190f; }
+.unit b, .badge.hp { background: #10130d; color: #fff; }
+.unit b.hurt { background: #8d1f16; }
+.badge { display: inline-block; font-size: 0.8rem; }
+.power { font-weight: 700; font-variant-numeric: tabular-nums; }
+.pick-name small.power { color: var(--text); white-space: nowrap; }
 
 /* Objectifs annexes : cadre doré tant qu'ils sont libres, puis couleur du camp. */
 .cell.objective { background: #8a7a3c; }

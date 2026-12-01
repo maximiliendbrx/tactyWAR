@@ -6,7 +6,7 @@ import {
   isValidState, logFor, reachable, sees, spawnCells, targets, unitById, visibleCells, visibleUnits,
 } from '../js/engine.js';
 
-const unit = (id, type, owner, x, y, hp = 10) =>
+const unit = (id, type, owner, x, y, hp = UNITS[type].hp) =>
   ({ id, type, owner, x, y, hp, moved: false, attacked: false });
 const scenario = (units, extra = {}) =>
   ({ ...createGame(), phase: 'battle', ready: { blue: true, red: true }, units, ...extra });
@@ -121,15 +121,36 @@ test('on ne traverse pas un ennemi et on ne s’arrête pas sur un allié', () =
   assert.ok(has(cells, 0, 2), 'passage à travers un allié');
 });
 
-test('les dégâts dépendent des PV et du terrain, avec riposte au contact', () => {
+test('une attaque retire autant de PV que l’attaque, avec riposte au contact', () => {
   const full = scenario([unit('a', 'tank', 'blue', 14, 5), unit('d', 'tank', 'red', 15, 5)]);
-  assert.deepEqual(forecast(full.units[0], full.units[1]), { dealt: 5, taken: 3 });
+  assert.deepEqual(forecast(full.units[0], full.units[1]), { dealt: 7, taken: 7 });
   const after = applyAction(full, { type: 'attack', id: 'a', target: 'd' }, 'blue');
-  assert.equal(unitById(after, 'd').hp, 5);
-  assert.equal(unitById(after, 'a').hp, 7);
-  assert.equal(unitById(full, 'd').hp, 10, 'l’état précédent reste intact');
+  assert.equal(unitById(after, 'd').hp, 11);
+  assert.equal(unitById(after, 'a').hp, 11);
+  assert.equal(unitById(full, 'd').hp, 18, 'l’état précédent reste intact');
   assert.throws(() => applyAction(after, { type: 'attack', id: 'a', target: 'd' }, 'blue'));
   assert.throws(() => applyAction(after, { type: 'move', id: 'a', x: 14, y: 6 }, 'blue'));
+});
+
+test('ni le terrain ni les blessures ne changent les dégâts', () => {
+  for (const [type, spec] of Object.entries(UNITS)) {
+    const attacker = unit('a', type, 'blue', 5, 5, 1);
+    for (const spot of OBJECTIVES) {
+      assert.equal(forecast(attacker, unit('d', 'tank', 'red', spot.x, spot.y)).dealt, spec.attack, type);
+    }
+  }
+});
+
+test('une cible détruite ne riposte pas, et les PV ne descendent pas sous zéro', () => {
+  const tank = unit('a', 'tank', 'blue', 14, 5);
+  assert.deepEqual(forecast(tank, unit('d', 'inf', 'red', 15, 5, 2)), { dealt: 2, taken: 0 });
+  assert.deepEqual(forecast(unit('b', 'inf', 'blue', 14, 5, 4), unit('d', 'tank', 'red', 15, 5)), { dealt: 3, taken: 4 });
+});
+
+test('chaque unité arrive avec tous ses points de vie, et les villes soignent sans dépasser', () => {
+  for (const u of started().units) assert.equal(u.hp, UNITS[u.type].hp);
+  const state = scenario([unit('a', 'inf', 'blue', 0, 0), unit('d', 'tank', 'red', 2, 1, 17)]);
+  assert.equal(unitById(end(state), 'd').hp, 18);
 });
 
 test('l’artillerie tire à distance, sans riposte et pas après un déplacement', () => {
@@ -271,6 +292,8 @@ test('un état réseau malformé est rejeté', () => {
   const game = started();
   assert.ok(!isValidState(null));
   assert.ok(!isValidState({ ...game, phase: 'autre' }));
+  assert.ok(!isValidState({ ...game, rules: undefined }), 'partie aux anciennes règles');
+  assert.ok(!isValidState({ ...game, units: [{ ...game.units[0], hp: 99 }] }));
   assert.ok(!isValidState({ ...game, units: [{ ...game.units[0], type: '<img>' }] }));
   assert.ok(!isValidState({ ...game, units: [{ ...game.units[0], x: 99 }] }));
   assert.ok(!isValidState({ ...game, credits: { blue: -5, red: 0 } }));
